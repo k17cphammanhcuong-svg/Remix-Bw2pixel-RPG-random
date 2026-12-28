@@ -7070,6 +7070,30 @@
       const combatLocked = waveState === "ACTIVE" || allAliveEnemies.length > 0;
       this.waveCombatLock = combatLocked;
 
+      // Giảm ma sát di chuyển ở Đợt Gọng Kìm (w >= 6 && w % 2 === 0):
+      // Khi Sói đang truy đuổi / ứng cứu và KHÔNG ở trong tầm đánh quái -> +25% tốc độ & giảm hao năng lượng xuống 0.5/s
+      const isPincerWaveActive = Boolean(
+        (waveState === "ACTIVE" || waveState === "WARNING") && waveNumber >= 6 && waveNumber % 2 === 0
+      );
+      let enemyInAttackRange = false;
+      if (isPincerWaveActive && activeEnemies.length > 0) {
+        for (const en of activeEnemies) {
+          if (!en || !en.alive) continue;
+          const enReach = 68 + (en.kind === "boss" ? 40 : en.kind === "brute" ? 14 : 0) + 36;
+          if (Math.hypot(en.x - this.x, en.y - this.y) <= enReach) {
+            enemyInAttackRange = true;
+            break;
+          }
+        }
+      }
+      const pincerTransitActive = Boolean(
+        isPincerWaveActive &&
+          !enemyInAttackRange &&
+          (this.aiState === "COMBAT" || this.aiState === "COMMAND_MOVE" || combatLocked)
+      );
+      this._pincerTransitActive = pincerTransitActive;
+      const pincerSpdMult = pincerTransitActive ? 1.25 : 1.0;
+
       // Hú Chấn Không (Anti-Air Howl): mọi Học Thuyết đều có thể kéo rơi Yêu Điểu Harpy bay thấp (kể cả Lv.1-4)
       if ((this.antiAirHowlCooldown || 0) > 0) {
         this.antiAirHowlCooldown = Math.max(0, this.antiAirHowlCooldown - dt);
@@ -7224,8 +7248,9 @@
         }
       }
 
-      // Tiêu hao năng lượng khi thức
-      const drain = this.isMoving ? this.energyDrainMove : this.energyDrainIdle;
+      // Tiêu hao năng lượng khi thức (giảm từ 1.2/s xuống 0.5/s khi chạy ứng cứu ở Đợt Gọng Kìm ngoài tầm đánh)
+      const effectiveMoveDrain = pincerTransitActive ? 0.5 : this.energyDrainMove;
+      const drain = this.isMoving ? effectiveMoveDrain : this.energyDrainIdle;
       this.energy = Math.max(0, this.energy - drain * dt);
 
       // Khi đang tạm dừng để nhìn Thần làm mẫu phép (KHÔNG bao giờ kích hoạt trong đợt quái!)
@@ -7597,7 +7622,7 @@
                   iy += (island.centerY - iy) * 0.14;
                 }
                 if (island.isOnLand(ix, iy) && Math.hypot(ix - this.x, iy - this.y) > 48) {
-                  this.moveToward(ix, iy, this.speed * 1.15, dt, island, particles);
+                  this.moveToward(ix, iy, this.speed * 1.15 * pincerSpdMult, dt, island, particles);
                 } else {
                   this.isMoving = false;
                   this.updateDirection(approaching.x - this.x, approaching.y - this.y);
@@ -7636,7 +7661,7 @@
             } else if (this.pendingSpell) {
               this.isMoving = false;
             } else if (dist > (this.attackCooldown > 0 ? holdReach : reach)) {
-              this.moveToward(target.x, target.y, this.speed * 1.24, dt, island, particles);
+              this.moveToward(target.x, target.y, this.speed * 1.24 * pincerSpdMult, dt, island, particles);
             } else {
               this.isMoving = false;
               const dxTarget = target.x - this.x;
@@ -7662,7 +7687,7 @@
             }
           }
         } else if (this.aiState === "COMMAND_MOVE" && this.targetPoint) {
-          if (this.moveToward(this.targetPoint.x, this.targetPoint.y, this.getRegalWalkSpeed(1.08), dt, island, particles)) {
+          if (this.moveToward(this.targetPoint.x, this.targetPoint.y, this.getRegalWalkSpeed(1.08 * pincerSpdMult), dt, island, particles)) {
             const arrival = this.pendingDirectArrival;
             this.pendingDirectArrival = null;
             this.targetPoint = null;

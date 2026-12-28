@@ -3080,16 +3080,19 @@
       this.seaPredators = []; // Quái Biển Ăn Thịt nổi lên ngẫu nhiên ngoài đợt sóng chính
       this.volatileBombs = []; // Vòng nổ trễ từ Quái Tinh Anh hệ Bộc Phá
       this.predatorTimer = 150.0; // Thời gian khởi đầu bình yên trước lần đầu Hải Quái rình bờ
+      this.timeSinceWaveCleared = 999.0; // Bộ đếm giây kể từ khi dọn xong đợt trước (Director thả Hải Quái sau >=12s)
 
       this.waveNumber = 0;
       this.wavesCleared = 0;
       this.totalKilled = 0;
+      this.earlyCallStreak = 0; // Chuỗi gọi đợt sớm liên tiếp (tối đa 5 stack = +25% rơi trang bị)
 
       this.difficulty = "normal"; // "normal" | "nightmare"
+      this.autonomousMode = false;
       this.peacePause = false; // Tạm dừng đồng hồ đợt quái & Hải Quái rình bờ ở chế độ Chuẩn
       // Trạng thái: "COUNTDOWN" | "WARNING" | "ACTIVE"
       this.state = "COUNTDOWN";
-      this.countdown = 120.0; // Nhịp mở màn bình yên 120s ở chế độ Chuẩn (Ác Mộng dùng 60s)
+      this.countdown = this.getOpeningCountdown(); // Nguồn thông số duy nhất: Normal 55s · Autonomous 48s · Nightmare 40s
       this.warningTimer = 0;
       this.activeBeach = null;
       this.secondaryBeach = null;
@@ -3166,17 +3169,48 @@
       return w >= 6 && w % 2 === 0;
     }
 
-    /** Thời gian bình yên giữa 2 đợt: chế độ Chuẩn 140-155s (kiểu B&W2); Tự Phát giữ nhịp căng 66-82s; Ác Mộng dồn dập */
+    isBossWaveNumber(w = this.waveNumber) {
+      return w > 0 && (w % 3 === 0 || w === 10);
+    }
+
+    /** Trả về phần thưởng +5% tỉ lệ rơi trang bị mỗi stack gọi đợt sớm (tối đa 5 stack = +25%) */
+    getEarlyCallDropBonus() {
+      const stacks = Math.max(0, Math.min(5, Math.floor(Number(this.earlyCallStreak) || 0)));
+      return stacks * 0.05;
+    }
+
+    /** Nguồn thông số duy nhất cho Countdown mở màn Đợt 1 (Normal 55s · Autonomous 48s · Nightmare 40s) */
+    getOpeningCountdown() {
+      return this.getNextWaveCountdown(0);
+    }
+
+    /**
+     * Bảng thông số nhịp Wave thống nhất (Single Source of Truth):
+     * clearedWave = 0 -> mở màn Đợt 1; clearedWave >= 1 -> nghỉ trước Đợt kế (w = clearedWave + 1).
+     */
     getNextWaveCountdown(clearedWave = this.waveNumber) {
-      const w = Math.max(0, Math.floor(Number(clearedWave) || 0));
-      if (this.difficulty !== "nightmare") {
-        if (this.autonomousMode) {
-          return Math.max(56.0, Math.round(80 - Math.min(24, w * 2.5)));
-        }
-        return Math.min(155.0, 140.0 + (w % 4) * 5.0);
+      const cleared = Math.max(0, Math.floor(Number(clearedWave) || 0));
+      const w = cleared + 1; // Số đợt sắp tới (1, 2, 3, ...)
+
+      if (this.difficulty === "nightmare") {
+        if (w <= 1) return 40.0;
+        if (w <= 3) return 50.0;
+        if (w >= 10) return 32.0;
+        return Math.max(32.0, 50.0 - (w - 4) * 3.0);
       }
-      if (w < 4) return 80.0;
-      return Math.max(32.0, Math.round(64 - (w - 4) * 5));
+
+      if (this.autonomousMode) {
+        if (w <= 1) return 48.0;
+        if (w >= 10) return 45.0;
+        return Math.max(45.0, 65.0 - Math.min(20.0, w * 2.0));
+      }
+
+      // Chế độ Chuẩn (Normal)
+      if (w <= 1) return 55.0;
+      if (w <= 3) return 50.0;
+      if (w <= 6) return 65.0;
+      if (w <= 9) return 75.0;
+      return 70.0;
     }
 
     pickBeach() {
@@ -3273,6 +3307,8 @@
       if (this.state === "COUNTDOWN") {
         const earlyBase = this.countdown > 15 ? 12 : 6;
         const earlyDiamonds = this.difficulty === "nightmare" ? Math.round(earlyBase * 1.25) : earlyBase;
+        this.earlyCallStreak = Math.min(5, Math.max(0, Math.floor(Number(this.earlyCallStreak) || 0)) + 1);
+        const streakBonusPct = this.earlyCallStreak * 5;
         this.waveNumber += 1;
         this.activeBeach = this.pickBeach();
         this.secondaryBeach = this.isPincerWave(this.waveNumber) ? this.pickSecondaryBeach(this.activeBeach) : null;
@@ -3282,7 +3318,7 @@
         if (creature && creature.equipment) {
           creature.equipment.essence = (creature.equipment.essence || 0) + earlyDiamonds;
         }
-        // Giảm 6s hồi chiêu các kỹ năng đang hồi của Sói
+        // Giảm 6s hồi chiêu các kỹ năng đang hồi của Sói (bao gồm kỹ năng Lv7 hiện tại)
         if (creature) {
           if (creature.lv7SkillCooldown > 0) creature.lv7SkillCooldown = Math.max(0, creature.lv7SkillCooldown - 6);
           if (creature.quakeRoarCooldown > 0) creature.quakeRoarCooldown = Math.max(0, creature.quakeRoarCooldown - 6);
@@ -3313,7 +3349,7 @@
           particles.spawnText(
             tx,
             ty,
-            `⚔ Gọi đợt sớm! +${earlyDiamonds}💎 · -6s Hồi Chiêu · +10 G/Đ/L${manaSuffix}`,
+            `⚔ Gọi đợt sớm (Chuỗi ×${this.earlyCallStreak} · +${streakBonusPct}% Rơi Đồ)! +${earlyDiamonds}💎 · -6s Hồi Chiêu · +10 G/Đ/L${manaSuffix}`,
             "#9be8ff",
             25
           );
@@ -3657,6 +3693,7 @@
       this.seaPredators = this.seaPredators.filter((p) => p.alive);
       if (this.seaPredators.length < prevPredLen) {
         this.totalKilled += prevPredLen - this.seaPredators.length;
+        this.predatorTimer = 130.0;
       }
 
       // Cập nhật vòng nổ trễ từ Quái Tinh Anh hệ Bộc Phá (Volatile)
@@ -3703,15 +3740,26 @@
         }
       }
 
-      // Sinh Hải Quái Ăn Thịt ngẫu nhiên CHỈ ngoài đợt sóng chính, không có Boss, không bật Bình Yên & không trong thời gian hồi phục sau đợt
+      // Sinh Hải Quái Ăn Thịt (Anti-Stacking Director):
+      // Tạm dừng đếm khi isHighIntensityCombat === true; ưu tiên thả vào khoảng nghỉ giữa 2 đợt
+      // (sau khi dọn đợt trước >= 12s và countdown đợt kế >= 15s); hồi lại 130s sau khi tiêu diệt.
       const peacePaused = Boolean((ctxObj.peacePause || this.peacePause) && this.difficulty !== "nightmare");
       const hasActiveBoss = Boolean(this.getActiveBoss());
+      const isPincerNow = (this.state === "ACTIVE" || this.state === "WARNING") && this.isPincerWave(this.waveNumber);
+      const isHighIntensity = Boolean(ctxObj.isHighIntensityCombat || hasActiveBoss || isPincerNow);
       const suppressPredators = Boolean(
-        peacePaused || ctxObj.suppressPredators || this.state === "ACTIVE" || this.state === "WARNING"
+        peacePaused ||
+          isHighIntensity ||
+          ctxObj.suppressPredators ||
+          this.state === "ACTIVE" ||
+          this.state === "WARNING"
       );
+      if (this.state === "COUNTDOWN" && !peacePaused) {
+        this.timeSinceWaveCleared = (Number.isFinite(this.timeSinceWaveCleared) ? this.timeSinceWaveCleared : 999) + dt;
+      }
       const aliveVillagers = villagers ? villagers.filter((v) => v.alive && !v.inHouse).length : 0;
       const dockCount = village ? village.buildings.filter((b) => b.alive && b.built && b.type === "dock").length : 0;
-      if (!suppressPredators && !hasActiveBoss && aliveVillagers >= 2 && this.seaPredators.length < (dockCount >= 2 ? 2 : 1)) {
+      if (!suppressPredators && aliveVillagers >= 2 && this.seaPredators.length < (dockCount >= 2 ? 2 : 1)) {
         // Bến Thuyền tạo mùi cá nên rút ngắn nhẹ chu kỳ Hải Quái rình bờ; ban đêm tiến nhanh hơn +25%
         const isNight = Boolean(
           ctxObj.isNight ||
@@ -3719,11 +3767,14 @@
         );
         let rateMult = 1 + Math.min(0.45, dockCount * 0.16);
         if (isNight) rateMult *= 1.25;
-        this.predatorTimer -= dt * rateMult;
-        if (this.predatorTimer <= 0) {
+        this.predatorTimer = Math.max(0, this.predatorTimer - dt * rateMult);
+        const safeInterWaveWindow =
+          this.state === "COUNTDOWN" &&
+          (Number.isFinite(this.timeSinceWaveCleared) ? this.timeSinceWaveCleared : 999) >= 12 &&
+          this.countdown >= 15;
+        if (this.predatorTimer <= 0 && safeInterWaveWindow) {
           this.spawnSeaPredator(ctxObj);
-          this.predatorTimer =
-            this.difficulty === "nightmare" ? 70 + Math.random() * 30 : 150 + Math.random() * 50;
+          this.predatorTimer = 130.0;
         }
       }
 
@@ -3732,6 +3783,8 @@
           this.countdown -= dt;
         }
         if (this.countdown <= 0) {
+          // Để countdown tự chạy về 0 -> reset chuỗi Gọi đợt sớm về 0
+          this.earlyCallStreak = 0;
           this.waveNumber += 1;
           this.activeBeach = this.pickBeach();
           this.secondaryBeach = this.isPincerWave(this.waveNumber) ? this.pickSecondaryBeach(this.activeBeach) : null;
@@ -3840,6 +3893,7 @@
 
           this.state = "COUNTDOWN";
           this.countdown = this.getNextWaveCountdown(this.waveNumber);
+          this.timeSinceWaveCleared = 0;
           this.activeBeach = null;
           this.secondaryBeach = null;
           if (onWaveCleared) onWaveCleared(this.waveNumber);

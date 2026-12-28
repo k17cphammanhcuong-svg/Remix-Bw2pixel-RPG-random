@@ -336,7 +336,8 @@
             wavesCleared: this.waves.wavesCleared,
             totalKilled: this.waves.totalKilled,
             countdown: Number((this.waves.countdown || 50).toFixed(1)),
-            predatorTimer: Number((this.waves.predatorTimer || 45).toFixed(1)),
+            predatorTimer: Number((this.waves.predatorTimer || 130).toFixed(1)),
+            earlyCallStreak: Math.max(0, Math.min(5, Math.floor(Number(this.waves.earlyCallStreak) || 0))),
             activeChallengeId: this.waves.activeChallengeId || null,
             challengeWavesLeft: Math.max(0, Math.floor(this.waves.challengeWavesLeft || 0)),
           },
@@ -992,6 +993,9 @@
           if (Number.isFinite(data.waves.predatorTimer)) {
             this.waves.predatorTimer = Math.max(18, Math.min(180, data.waves.predatorTimer));
           }
+          this.waves.earlyCallStreak = Number.isFinite(data.waves.earlyCallStreak)
+            ? Math.max(0, Math.min(5, Math.floor(data.waves.earlyCallStreak)))
+            : 0;
           const chMap = global.BW2 && global.BW2.ENDLESS_CHALLENGES ? global.BW2.ENDLESS_CHALLENGES : null;
           const savedChId = typeof data.waves.activeChallengeId === "string" ? data.waves.activeChallengeId : null;
           const savedChLeft = Number.isFinite(data.waves.challengeWavesLeft)
@@ -1123,11 +1127,17 @@
             this.waves.countdown = 50;
           }
         }
-        this.seasonIndex = Number.isFinite(data.seasonIndex)
-          ? ((Math.floor(data.seasonIndex) % SEASONS.length) + SEASONS.length) % SEASONS.length
-          : 0;
+        const seasonForWaveFn = global.BW2 && typeof global.BW2.getSeasonIndexForWave === "function"
+          ? global.BW2.getSeasonIndexForWave
+          : null;
+        const loadedWaveForSeason = this.waves && Number.isFinite(this.waves.waveNumber) ? this.waves.waveNumber : 0;
+        this.seasonIndex = seasonForWaveFn
+          ? seasonForWaveFn(loadedWaveForSeason)
+          : Number.isFinite(data.seasonIndex)
+            ? ((Math.floor(data.seasonIndex) % SEASONS.length) + SEASONS.length) % SEASONS.length
+            : 0;
         this.seasonTimer = Number.isFinite(data.seasonTimer)
-          ? Math.max(1, Math.min(SEASON_DURATION, Number(data.seasonTimer)))
+          ? Math.max(0, Math.min(SEASON_DURATION, Number(data.seasonTimer)))
           : SEASON_DURATION;
         if (this.village) this.village.seasonId = this.getCurrentSeason().id;
         if (this.creature) {
@@ -1298,16 +1308,17 @@
       this.waves.activeChallengeId = null;
       this.waves.challengeWavesLeft = 0;
       this.waves.difficulty = this.difficulty;
+      this.waves.autonomousMode = Boolean(this.autonomousMode);
       this.peacePause = this.difficulty !== "nightmare";
       this.waves.peacePause = this.peacePause;
       this.claimedImpressMilestones = [];
-      if (this.difficulty === "nightmare") {
-        this.waves.countdown = 60.0;
-        this.waves.predatorTimer = 70 + Math.random() * 30;
-      } else {
-        this.waves.countdown = 120.0;
-        this.waves.predatorTimer = 150 + Math.random() * 50;
-      }
+      this.waves.countdown =
+        typeof this.waves.getOpeningCountdown === "function"
+          ? this.waves.getOpeningCountdown()
+          : this.difficulty === "nightmare"
+            ? 40.0
+            : 55.0;
+      this.waves.predatorTimer = this.difficulty === "nightmare" ? 75.0 : 150.0;
       this.spellCooldowns = { rain: 0, lightning: 0, shield: 0, meteor: 0 };
       this.syncDifficultyUI();
 

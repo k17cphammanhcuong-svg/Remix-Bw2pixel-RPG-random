@@ -1814,12 +1814,16 @@ test("Pincer 2-beach landings (even waves >= 6), Wave 5-10 steeper slope, tighte
     assert.ok(chosenDist + 0.01 >= d, "secondaryBeach must be farthest from primaryBeach");
   }
 
-  // 2. Inter-wave countdown tightens from Wave 5+ in Nightmare mode and never drops below 32s
+  // 2. Inter-wave countdown in Nightmare mode: W1=40s, W2-3=50s, W4-9=max(32, 50-(w-4)*3), W10+=32s
   wm.difficulty = "nightmare";
-  assert.equal(wm.getNextWaveCountdown(1), 80);
-  assert.equal(wm.getNextWaveCountdown(3), 80);
-  assert.equal(wm.getNextWaveCountdown(4), 64, "20% shorter heading into Wave 5");
-  assert.ok(wm.getNextWaveCountdown(6) < 64 && wm.getNextWaveCountdown(6) >= 32);
+  assert.equal(wm.getOpeningCountdown(), 40);
+  assert.equal(wm.getNextWaveCountdown(0), 40);
+  assert.equal(wm.getNextWaveCountdown(1), 50);
+  assert.equal(wm.getNextWaveCountdown(2), 50);
+  assert.equal(wm.getNextWaveCountdown(3), 50, "Heading into Wave 4: 50 - (4-4)*3 = 50s");
+  assert.equal(wm.getNextWaveCountdown(4), 47, "Heading into Wave 5: 50 - (5-4)*3 = 47s");
+  assert.equal(wm.getNextWaveCountdown(6), 41, "Heading into Wave 7: 50 - (7-4)*3 = 41s");
+  assert.equal(wm.getNextWaveCountdown(9), 32, "Heading into Wave 10: 32s floor");
   assert.equal(wm.getNextWaveCountdown(20), 32, "Never below 32s floor");
 
   // 3. Nightmare 1.35x multiplier on Wave enemies, early wave diamonds (+13), and KrakenBoss
@@ -1879,14 +1883,18 @@ test("Black & White 2 Peaceful Pacing: Normal 120s/140-155s timers, Peace Pause,
     play() {},
   };
 
-  // 1. Relaxed Normal wave & predator timers + Peace Pause
+  // 1. Unified Normal wave & predator timers + Peace Pause
   const wm = new WaveManager(island);
-  assert.equal(wm.countdown, 120, "Normal Wave 1 opening countdown should be 120s");
+  assert.equal(wm.countdown, 55, "Normal Wave 1 opening countdown should be 55s");
   assert.equal(wm.predatorTimer, 150, "Normal opening predatorTimer should be 150s");
-  for (const cleared of [1, 2, 3, 4, 5, 10]) {
-    const nextCd = wm.getNextWaveCountdown(cleared);
-    assert.ok(nextCd >= 140 && nextCd <= 155, `Normal post-wave ${cleared} countdown (${nextCd}s) must be in 140-155s`);
-  }
+  assert.equal(wm.getNextWaveCountdown(1), 50, "Normal heading into Wave 2: 50s");
+  assert.equal(wm.getNextWaveCountdown(2), 50, "Normal heading into Wave 3: 50s");
+  assert.equal(wm.getNextWaveCountdown(3), 65, "Normal heading into Wave 4: 65s");
+  assert.equal(wm.getNextWaveCountdown(5), 65, "Normal heading into Wave 6: 65s");
+  assert.equal(wm.getNextWaveCountdown(6), 75, "Normal heading into Wave 7: 75s");
+  assert.equal(wm.getNextWaveCountdown(8), 75, "Normal heading into Wave 9: 75s");
+  assert.equal(wm.getNextWaveCountdown(9), 70, "Normal heading into Wave 10+: 70s");
+  assert.equal(wm.getNextWaveCountdown(10), 70, "Normal Endless Wave 11+: 70s");
 
   // Peace Pause freezes countdown and predatorTimer in Normal mode
   const activeVillagers = [
@@ -4803,6 +4811,215 @@ test("56. Single-row bottom dock, blind-choice decrees, 3 RPG Eras + 2-Phase Wav
   assert.ok(villageT.towerHasteTimer >= 7.5, "Lv.10 island_warden talent activates 8s towerHasteTimer on Ult");
   assert.ok(altar.hp > altarHpBeforeUlt, "Lv.10 island_warden talent heals Altar on Ult");
 });
+
+test("57. Unified Wave Pacing, Early Call Streak, Wave-Synced Seasons, Anti-Stacking Director & Pincer Wolf Mobility", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/blessings.js", "js/village.js", "js/combat.js", "js/creature.js"]);
+  const { WaveManager, Creature, Enemy } = sb.BW2;
+
+  const island = {
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+    getSafeLandPoint: (x, y) => ({ x, y }),
+    clampToLand: (x, y) => ({ x, y }),
+    isInStream: () => false,
+    isInWater: () => false,
+  };
+  const particles = { spawn() {}, spawnRing() {}, spawnText() {}, spawnBurst() {} };
+  const sfx = { warHorn() {}, pet() {}, play() {}, enemyHit() {}, hit() {}, roar() {}, bite() {} };
+
+  // 1. Single Source of Truth countdown table across Normal, Autonomous, and Nightmare
+  const wmNorm = new WaveManager(island);
+  assert.equal(wmNorm.getOpeningCountdown(), 55);
+  assert.equal(wmNorm.countdown, 55);
+  assert.equal(wmNorm.getNextWaveCountdown(1), 50);
+  assert.equal(wmNorm.getNextWaveCountdown(2), 50);
+  assert.equal(wmNorm.getNextWaveCountdown(3), 65);
+  assert.equal(wmNorm.getNextWaveCountdown(5), 65);
+  assert.equal(wmNorm.getNextWaveCountdown(6), 75);
+  assert.equal(wmNorm.getNextWaveCountdown(8), 75);
+  assert.equal(wmNorm.getNextWaveCountdown(9), 70);
+
+  const wmAuto = new WaveManager(island);
+  wmAuto.autonomousMode = true;
+  assert.equal(wmAuto.getOpeningCountdown(), 48);
+  assert.equal(wmAuto.getNextWaveCountdown(1), 61, "Autonomous heading into W2: 65 - min(20, 4) = 61s");
+  assert.equal(wmAuto.getNextWaveCountdown(4), 55, "Autonomous heading into W5: 65 - min(20, 10) = 55s");
+  assert.equal(wmAuto.getNextWaveCountdown(9), 45, "Autonomous heading into W10+: 45s");
+  assert.equal(wmAuto.getNextWaveCountdown(14), 45, "Autonomous Endless: 45s");
+
+  const wmNight = new WaveManager(island);
+  wmNight.difficulty = "nightmare";
+  wmNight.autonomousMode = true;
+  assert.equal(wmNight.getOpeningCountdown(), 40);
+  assert.equal(wmNight.getNextWaveCountdown(1), 50);
+  assert.equal(wmNight.getNextWaveCountdown(3), 50);
+  assert.equal(wmNight.getNextWaveCountdown(4), 47);
+  assert.equal(wmNight.getNextWaveCountdown(9), 32);
+  assert.equal(wmNight.getNextWaveCountdown(15), 32);
+
+  // 2. Early Wave Call Streak (+5% per stack, max 5 stacks = +25%, -6s Lv7 CD, resets on natural expiry)
+  const wmStreak = new WaveManager(island);
+  const mockWolf = { lv7SkillCooldown: 18, equipment: { essence: 0 } };
+  const mockAltar = { addMana() {} };
+  for (let i = 1; i <= 7; i++) {
+    wmStreak.state = "COUNTDOWN";
+    wmStreak.countdown = 30;
+    mockWolf.lv7SkillCooldown = 18;
+    const res = wmStreak.callWaveNow(mockAltar, particles, sfx, mockWolf);
+    assert.equal(res, true);
+    assert.equal(mockWolf.lv7SkillCooldown, 12, "Early call still reduces Lv7 cooldown by 6s");
+    assert.equal(wmStreak.earlyCallStreak, Math.min(5, i), "earlyCallStreak caps at 5 stacks");
+  }
+  assert.ok(Math.abs(wmStreak.getEarlyCallDropBonus() - 0.25) < 1e-6, "5 stacks grants +25% drop chance bonus");
+
+  // Natural countdown expiry resets earlyCallStreak to 0
+  wmStreak.state = "COUNTDOWN";
+  wmStreak.countdown = 0.2;
+  wmStreak.enemies = [];
+  wmStreak.update(0.5, {
+    village: { buildings: [], villagers: [], altarX: 1200, altarY: 900, getBuildingStats: () => ({}) },
+    villagers: [],
+    creature: null,
+    particles,
+    sfx,
+  });
+  assert.equal(wmStreak.earlyCallStreak, 0, "Natural countdown expiry resets earlyCallStreak to 0");
+  assert.equal(wmStreak.getEarlyCallDropBonus(), 0);
+
+  // 3. Anti-Stacking Director for Sea Predator (pause on high intensity, rest-window guard, 130s reset)
+  const wmDir = new WaveManager(island);
+  const villagers = [
+    { alive: true, inHouse: false },
+    { alive: true, inHouse: false },
+  ];
+  const baseCtx = {
+    village: { buildings: [], villagers, altarX: 1200, altarY: 900, getBuildingStats: () => ({}) },
+    villagers,
+    creature: null,
+    particles,
+    sfx,
+    peacePause: false,
+  };
+
+  wmDir.state = "COUNTDOWN";
+  wmDir.countdown = 40;
+  wmDir.timeSinceWaveCleared = 20;
+  wmDir.predatorTimer = 2.0;
+  wmDir.update(1.5, { ...baseCtx, isHighIntensityCombat: true });
+  assert.equal(wmDir.predatorTimer, 2.0, "predatorTimer pauses when isHighIntensityCombat is true");
+
+  wmDir.timeSinceWaveCleared = 5;
+  wmDir.predatorTimer = 0.2;
+  wmDir.update(1.0, { ...baseCtx, isHighIntensityCombat: false });
+  assert.equal(wmDir.seaPredators.length, 0, "Predator waits until >=12s after wave clear");
+
+  wmDir.timeSinceWaveCleared = 25;
+  wmDir.countdown = 12;
+  wmDir.predatorTimer = 0.1;
+  wmDir.update(1.0, { ...baseCtx, isHighIntensityCombat: false });
+  assert.equal(wmDir.seaPredators.length, 0, "Predator does not spawn when next wave <15s away");
+
+  wmDir.countdown = 35;
+  wmDir.timeSinceWaveCleared = 20;
+  wmDir.predatorTimer = 0.1;
+  wmDir.update(0.5, { ...baseCtx, isHighIntensityCombat: false });
+  const pred = wmDir.seaPredators[0];
+  assert.ok(pred, "Predator spawns cleanly in valid inter-wave rest window");
+  wmDir.predatorTimer = 40;
+  pred.hp = 0;
+  pred.alive = false;
+  wmDir.update(0.2, { ...baseCtx, isHighIntensityCombat: false });
+  assert.ok(wmDir.predatorTimer >= 129.5, "Defeating Sea Predator resets predatorTimer to 130s");
+
+  // 4. Wave-Synced 4 Seasons & Anti-Stacking static checks in js/main.js & js/save_system.js
+  const mainSrc = fs.readFileSync(path.join(process.cwd(), "js/main.js"), "utf8");
+  const saveSrc = fs.readFileSync(path.join(process.cwd(), "js/save_system.js"), "utf8");
+
+  const seasonFnMatch = mainSrc.match(/function getSeasonIndexForWave\(waveNumber\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(seasonFnMatch, "js/main.js must define getSeasonIndexForWave");
+  const rawSeasonFn = new Function(
+    "SEASONS",
+    "waveNumber",
+    seasonFnMatch[0].replace(/^function getSeasonIndexForWave\(waveNumber\)\s*\{/, "").replace(/\}$/, "")
+  );
+  const getSeasonIndexForWave = (w) => rawSeasonFn([0, 1, 2, 3], w);
+  assert.equal(getSeasonIndexForWave(0), 0, "Pre-Wave 1: Xuân");
+  assert.equal(getSeasonIndexForWave(1), 0, "Wave 1: Xuân");
+  assert.equal(getSeasonIndexForWave(2), 0, "Wave 2: Xuân");
+  assert.equal(getSeasonIndexForWave(3), 1, "Wave 3: Hạ");
+  assert.equal(getSeasonIndexForWave(4), 1, "Wave 4: Hạ");
+  assert.equal(getSeasonIndexForWave(5), 2, "Wave 5: Thu");
+  assert.equal(getSeasonIndexForWave(6), 2, "Wave 6: Thu");
+  assert.equal(getSeasonIndexForWave(7), 3, "Wave 7: Đông");
+  assert.equal(getSeasonIndexForWave(8), 3, "Wave 8: Đông");
+  assert.equal(getSeasonIndexForWave(9), 3, "Wave 9: Đông (Cao trào)");
+  assert.equal(getSeasonIndexForWave(10), 3, "Wave 10: Đông (Cao trào)");
+  assert.equal(getSeasonIndexForWave(11), 0, "Wave 11 Endless: Xuân");
+  assert.equal(getSeasonIndexForWave(12), 0, "Wave 12 Endless: Xuân");
+  assert.equal(getSeasonIndexForWave(13), 1, "Wave 13 Endless: Hạ");
+  assert.equal(getSeasonIndexForWave(15), 2, "Wave 15 Endless: Thu");
+  assert.equal(getSeasonIndexForWave(17), 3, "Wave 17 Endless: Đông");
+
+  assert.ok(mainSrc.includes("this.waves.getOpeningCountdown()"), "js/main.js must use waves.getOpeningCountdown()");
+  assert.ok(saveSrc.includes("this.waves.getOpeningCountdown()"), "js/save_system.js must use waves.getOpeningCountdown()");
+  assert.ok(mainSrc.includes("isHighIntensityCombat()"), "js/main.js must define isHighIntensityCombat()");
+  assert.ok(mainSrc.includes("isKrakenBlockedByBossWave()"), "js/main.js must block Kraken on Boss waves");
+  assert.ok(
+    mainSrc.includes("this.postBossKrakenGraceTimer = Math.max(this.postBossKrakenGraceTimer || 0, 45.0)"),
+    "js/main.js must enforce 45s Kraken grace after Boss"
+  );
+  assert.ok(mainSrc.includes("this.islandEventTimer = 75"), "js/main.js must enforce 75s minimum islandEventTimer");
+  assert.ok(mainSrc.includes("getEarlyCallDropBonus"), "js/main.js must apply earlyCallStreak equipment drop bonus");
+  assert.ok(saveSrc.includes("getSeasonIndexForWave"), "js/save_system.js must derive Wave-synced seasonIndex safely for legacy saves");
+
+  // 5. Pincer Wave (w >= 6 && w % 2 === 0) Wolf mobility: +25% speed & 0.5/s energy drain outside melee range
+  const runWolfChaseStep = (waveNumber, enemyDist) => {
+    const wolf = new Creature(1000, 900);
+    wolf.energy = 80;
+    wolf.hunger = 20;
+    wolf.hp = wolf.maxHp;
+    wolf.aiState = "COMBAT";
+    const enemy = new Enemy({ kind: "raider", x: 1000 + enemyDist, y: 900, waveNumber });
+    wolf.combatTarget = enemy;
+    const stepCtx = {
+      island,
+      altar: { x: 1200, y: 900, hp: 1000, maxHp: 1000 },
+      village: { buildings: [], villagers: [], altarX: 1200, altarY: 900, getBuildingStats: () => ({}) },
+      enemies: [enemy],
+      particles,
+      sfx,
+      waveState: "ACTIVE",
+      waveNumber,
+      seasonIndex: 0,
+    };
+    wolf.update(0.05, stepCtx);
+    const startX = wolf.x;
+    const startEnergy = wolf.energy;
+    wolf.update(1.0, stepCtx);
+    return { dx: wolf.x - startX, energyUsed: startEnergy - wolf.energy, pincerActive: wolf._pincerTransitActive };
+  };
+
+  const normalFar = runWolfChaseStep(5, 450);
+  const pincerFar = runWolfChaseStep(6, 450);
+  const pincerNear = runWolfChaseStep(6, 30);
+
+  assert.equal(normalFar.pincerActive, false, "Wave 5 is not a Pincer Wave");
+  assert.equal(pincerFar.pincerActive, true, "Wave 6 out-of-range chase activates pincer transit boost");
+  assert.equal(pincerNear.pincerActive, false, "Wave 6 inside melee range disables pincer transit boost");
+  assert.ok(
+    Math.abs(pincerFar.dx / normalFar.dx - 1.25) < 0.03,
+    `Pincer transit speed ratio (${(pincerFar.dx / normalFar.dx).toFixed(3)}) must be ~1.25x`
+  );
+  assert.ok(
+    Math.abs(normalFar.energyUsed - 1.2) < 0.05 && Math.abs(pincerFar.energyUsed - 0.5) < 0.05,
+    `Pincer transit energy drain (${pincerFar.energyUsed.toFixed(2)}/s) must drop from ${normalFar.energyUsed.toFixed(2)}/s (~1.2/s) to ~0.5/s`
+  );
+});
+
 
 
 
