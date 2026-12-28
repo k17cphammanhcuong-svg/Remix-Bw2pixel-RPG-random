@@ -1,0 +1,1320 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0c2b3f" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>Đảo Thần Thoại — Black &amp; White 2 Pixel Art</title>
+  <meta
+    name="description"
+    content="Game web 2D Pixel Art lấy cảm hứng từ Black & White 2: Đền thờ trung tâm, phân công nghề nghiệp Disciples, xây dựng Bản thiết kế công trình, tài nguyên Đế chế, Bàn tay Thần thánh và AI Sói Thần học hỏi."
+  />
+  <meta property="og:title" content="Đảo Thần Thoại — Black &amp; White 2 Pixel Art" />
+  <meta
+    property="og:description"
+    content="Game web 2D Pixel Art lấy cảm hứng từ Black & White 2: Đền thờ trung tâm, phân công nghề nghiệp Disciples, xây dựng Bản thiết kế công trình, tài nguyên Đế chế, Bàn tay Thần thánh và AI Sói Thần học hỏi."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Philosopher:wght@700&family=Playfair+Display:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230c2b3f'/%3E%3Ccircle cx='16' cy='16' r='11' fill='%231b6b84'/%3E%3Cpath d='M9 19c1-5 5-8 7-11 2 3 6 6 7 11-3 3-11 3-14 0z' fill='%2378d97c'/%3E%3Cpath d='M13 13l3-4 3 4-1.5 2h-3z' fill='%23f5e6c4'/%3E%3Ccircle cx='14.5' cy='13.5' r='1' fill='%237cf5ff'/%3E%3Ccircle cx='17.5' cy='13.5' r='1' fill='%237cf5ff'/%3E%3C/svg%3E" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css?v=26" />
+</head>
+<body>
+  <main class="game-viewport autonomous-rpg-mode" aria-label="Đảo Thần Thoại">
+    <!-- Lớp Canvas toàn màn hình & các popup ngữ cảnh trên bản đồ -->
+    <section class="canvas-stage" aria-label="Bản đồ hòn đảo">
+      <div class="canvas-wrapper">
+        <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+        <!-- Nút hủy đặt Bản thiết kế -->
+        <button id="btnCancelBlueprint" class="mythic-btn btn-cancel-bp hidden" type="button" title="Hủy đặt bản thiết kế (Esc)">
+          ✕ Hủy đặt công trình
+        </button>
+
+        <!-- Thanh trạng thái Chỉ Định Thần Thú (hiện khi đang chọn mục tiêu cho Sói) -->
+        <div id="directModeBar" class="direct-mode-bar hidden" role="status" aria-live="polite">
+          <span class="direct-mode-text">👆 Chỉ Định Thần Thú: Chạm Rừng, Mỏ, Ruộng, Công trình, Quái hoặc vị trí trên đảo</span>
+          <button id="btnCancelDirect" class="mythic-btn btn-cancel-direct" type="button" title="Hủy Chỉ Định (Esc)">✕ Hủy</button>
+        </div>
+
+        <!-- Dải trạng thái cảm ứng (chạm bật/tắt khóa niệm liên tục hoặc hủy về Bàn Tay) -->
+        <div id="touchModeChip" class="touch-mode-chip hidden" role="status" aria-live="polite">
+          <span id="touchModeText" class="touch-mode-text"></span>
+          <button id="btnToggleSpellLock" class="touch-chip-btn hidden" type="button" aria-pressed="false" title="Chuyển giữa Niệm 1 lần và Khóa niệm liên tục">
+            🔓 1 lần
+          </button>
+          <button id="btnCancelTouchMode" class="touch-chip-btn touch-chip-cancel" type="button" aria-label="Quay về Bàn Tay" title="Quay về Bàn Tay">
+            ✕
+          </button>
+        </div>
+
+        <!-- Thanh Chiến Thuật Giao Tranh (Chạm ngay để chọn Sét ngắt chiêu Boss · Nhắc Combo · Nghỉ Hồi Phục 20s) -->
+        <button id="combatTacticsBar" class="combat-tactics-bar hidden" type="button" role="status" aria-live="polite">
+          <span id="combatTacticsText" class="combat-tactics-text">☁+⚡ Bão Sét · ☁+☄ Hơi Nóng · 🛡+🌟 Thánh Vệ</span>
+        </button>
+
+        <!-- Chuỗi 4 bước hướng dẫn tương tác tân thủ -->
+        <div id="guideBanner" class="guide-banner hidden" role="status" aria-live="polite">
+          <span id="guideStepBadge" class="guide-badge">BƯỚC 1/4</span>
+          <span id="guideStepText" class="guide-text">✋ Bước 1/4: Nhấc 1 người dân thả vào Rừng hoặc Mỏ Đá để đổi nghề nhanh</span>
+          <button id="btnDismissGuide" class="icon-close-btn" type="button" title="Ẩn chỉ dẫn" aria-label="Ẩn chỉ dẫn">×</button>
+        </div>
+
+        <!-- Thông báo Sự Kiện Ngẫu Nhiên Trên Đảo -->
+        <div id="islandEventBanner" class="event-banner hidden" role="status" aria-live="polite">
+          <strong id="islandEventTitle">SỰ KIỆN ĐẢO</strong>
+          <span id="islandEventDesc">...</span>
+          <div id="duelChallengeActions" class="duel-banner-actions hidden">
+            <button id="btnAcceptDuel" class="mythic-btn btn-gold btn-sm" type="button">⚔ Chấp nhận Đấu 1v1</button>
+            <button id="btnDeclineDuel" class="mythic-btn btn-sm" type="button">🕊 Từ chối</button>
+          </div>
+        </div>
+
+        <!-- Bảng Thỉnh Cầu Trực Tiếp Từ Dân Làng -->
+        <div id="petitionBanner" class="petition-banner hidden" role="region" aria-live="polite" aria-label="Thỉnh cầu từ dân làng">
+          <div class="petition-head">
+            <span id="petitionTitle" class="petition-title">📜 THỈNH CẦU DÂN LÀNG</span>
+            <span id="petitionTimer" class="petition-timer">45s</span>
+          </div>
+          <p id="petitionDesc" class="petition-desc">Một người dân đang cần sự trợ giúp của Thần Linh...</p>
+          <div class="petition-actions">
+            <button id="btnPetitionFocus" class="mythic-btn btn-sm" type="button" title="Lia camera tới dân làng đang thỉnh cầu">🎯 Tìm dân</button>
+            <button id="btnPetitionAction" class="mythic-btn btn-gold btn-sm" type="button">✨ Trợ giúp</button>
+            <button id="btnPetitionEvil" class="mythic-btn btn-sm petition-evil-btn" type="button">🔥 Cưỡng thu</button>
+          </div>
+        </div>
+
+        <!-- Sự Kiện Đảo Tương Tác Chọn Thiện / Ác -->
+        <div id="moralEventModal" class="moral-event-card hidden" role="dialog" aria-live="polite" aria-label="Sự kiện chọn Thiện hoặc Ác">
+          <div class="moral-head">
+            <span id="moralEventTitle" class="moral-title">⚖ SỰ KIỆN ĐẢO THẦN THOẠI</span>
+            <span id="moralEventTimer" class="moral-timer">18s</span>
+          </div>
+          <p id="moralEventDesc" class="moral-desc">Một sự kiện đặc biệt vừa xảy ra trên hòn đảo...</p>
+          <div class="moral-actions">
+            <button id="btnMoralGood" class="mythic-btn moral-btn moral-good" type="button">
+              <strong id="moralGoodTitle">✨ Cứu giúp</strong>
+              <small id="moralGoodSub">+Thiện</small>
+            </button>
+            <button id="btnMoralEvil" class="mythic-btn moral-btn moral-evil" type="button">
+              <strong id="moralEvilTitle">🔥 Chiếm đoạt</strong>
+              <small id="moralEvilSub">+Ác</small>
+            </button>
+          </div>
+        </div>
+
+        <!-- Lớp Mũi Tên Cảnh Báo Viền Màn Hình (Quái / Hải Quái Ăn Thịt / Boss / Rương ngoài khung nhìn) -->
+        <div id="edgeAlertsLayer" class="edge-alerts-layer" aria-label="Cảnh báo ngoài màn hình"></div>
+
+        <!-- Popup Nổi Trên Đầu Thần Thú (Bấm vào đầu Sói -> Chỉ Định / Tâm Trí) -->
+        <div id="beastCommandPopup" class="world-popup beast-cmd-popup hidden" role="dialog" aria-label="Tương tác Thần Thú">
+          <div class="wp-header">
+            <span id="bcTitle" class="wp-title">🐺 SÓI THẦN</span>
+            <button id="btnCloseBeastPopup" class="icon-close-btn" type="button" aria-label="Đóng">×</button>
+          </div>
+          <p id="bcMoodHint" class="bc-hint">Thần thú sẽ tự quyết định làm theo hay từ chối.</p>
+          <div class="bc-actions">
+            <button id="btnBeastDirect" class="mythic-btn btn-gold bc-btn-main" type="button" title="Chỉ định mục tiêu cho Sói Thần (Sói tự quyết có nghe theo không)">
+              👆 Chỉ Định
+            </button>
+            <button id="btnBeastOpenMind" class="mythic-btn bc-btn-sub" type="button" title="Mở Bảng Tâm Trí &amp; Hình Thái Sói Thần">
+              📜 Tâm Trí
+            </button>
+            <a id="btnOpenWolfDemo" class="mythic-btn bc-btn-sub bc-btn-wide" href="snow_wolf_demo.html" target="_blank" title="Mở Đấu Trường Điều Khiển Sói Tuyết (WASD · Click A* · Space · Phím 1-5 · +/-)">
+              🐺 Đấu Trường Sói Tuyết
+            </a>
+          </div>
+        </div>
+
+        <!-- Popup Nâng Cấp Công Trình (Cấp 1 -> Cấp 3) -->
+        <div id="buildingUpgradePopup" class="world-popup hidden" role="dialog" aria-label="Nâng cấp công trình">
+          <div class="wp-header">
+            <span id="buTitle" class="wp-title">CÔNG TRÌNH · CẤP 1/3</span>
+            <button id="btnCloseBuildUpgrade" class="icon-close-btn" type="button" aria-label="Đóng">×</button>
+          </div>
+          <p id="buInfo" class="bu-info">Tăng HP, sức mạnh và hiệu ứng công trình.</p>
+          <button id="btnConfirmBuildUpgrade" class="mythic-btn btn-gold bu-btn" type="button">⬆ Nâng Cấp</button>
+          <button id="btnDemolishBuilding" class="mythic-btn bu-btn" type="button" style="background:rgba(160,40,40,0.28);border-color:#ff7b7b;color:#ffd0d0;margin-top:6px;">🔨 Phá Dỡ (Hoàn 50%)</button>
+        </div>
+
+        <!-- Bảng Vinh Danh Thần Thú (Hoàn thành Đợt 10 -> Chế độ Vô Tận) -->
+        <div id="victoryModal" class="overlay-panel hidden" role="dialog" aria-label="Vinh Danh Thần Thú">
+          <div class="victory-card">
+            <div class="victory-rank" id="victoryRank">HẠNG S</div>
+            <h2 class="victory-title">VINH DANH THẦN THÚ ĐẢO THẦN THOẠI</h2>
+            <p id="victorySummary" class="victory-summary">Bạn và Sói Thần đã bảo vệ hòn đảo qua 10 đợt Hải Quái!</p>
+            <div id="victoryStats" class="victory-stats"></div>
+            <button id="btnContinueEndless" class="mythic-btn btn-gold victory-btn" type="button">
+              ♾ Tiếp Tục Chế Độ Vô Tận
+            </button>
+          </div>
+        </div>
+
+        <!-- Bảng Kỷ Lục & Thành Tựu Đảo (lưu vĩnh viễn riêng khỏi file save đảo) -->
+        <div id="recordsModal" class="overlay-panel hidden" role="dialog" aria-modal="true" aria-labelledby="recordsModalTitle">
+          <div class="records-card">
+            <div class="records-head">
+              <h2 id="recordsModalTitle" class="records-title">🏆 KỶ LỤC &amp; THÀNH TỰU ĐẢO</h2>
+              <button id="btnCloseRecords" class="icon-close-btn" type="button" title="Đóng bảng Kỷ lục" aria-label="Đóng bảng Kỷ lục">×</button>
+            </div>
+            <div class="records-stats-grid">
+              <div class="record-stat-box">
+                <span class="record-stat-label">Đợt Sóng Cao Nhất</span>
+                <strong id="recBestWave" class="record-stat-val">Đợt 0</strong>
+              </div>
+              <div class="record-stat-box">
+                <span class="record-stat-label">Kraken Đã Đánh Lui</span>
+                <strong id="recTotalKraken" class="record-stat-val">0</strong>
+              </div>
+              <div class="record-stat-box">
+                <span class="record-stat-label">Tổng Quái Tiêu Diệt</span>
+                <strong id="recTotalKills" class="record-stat-val">0</strong>
+              </div>
+              <div class="record-stat-box">
+                <span class="record-stat-label">Ác Mộng Đợt 10</span>
+                <strong id="recNightmareClear" class="record-stat-val">🔒 Chưa</strong>
+              </div>
+              <div class="record-stat-box">
+                <span class="record-stat-label">🏆 Trận Đấu Thần Thú thắng</span>
+                <strong id="recDuelsWon" class="record-stat-val">0</strong>
+              </div>
+            </div>
+            <div class="records-arch-section">
+              <div class="records-arch-head">
+                <span>5 Hình Thái Thần Thú Đã Thức Tỉnh</span>
+                <strong id="recArchCount">0/5</strong>
+              </div>
+              <div id="recordsArchetypeGrid" class="records-arch-grid"></div>
+            </div>
+            <button id="btnCloseRecordsFoot" class="mythic-btn btn-gold records-close-btn" type="button">
+              Đóng
+            </button>
+          </div>
+        </div>
+
+        <!-- Bảng Thỉnh Ý Thần Linh -->
+        <div id="oracleModal" class="oracle-modal hidden" role="dialog" aria-live="polite" aria-label="Thỉnh Ý Thần Linh">
+          <div class="oracle-head">
+            <span class="oracle-badge">THỈNH Ý THẦN LINH</span>
+            <span class="oracle-sub">Hỏi 1 lần · Định hình thói quen Sói Thần</span>
+          </div>
+          <p id="oracleQuestion" class="oracle-question">Thưa Thần, ta có nên thực hiện hành động này không?</p>
+          <p id="oracleTraitPreview" class="oracle-trait-hint">✦ Phán quyết định hình 4 trục tính cách &amp; Hình Thái Thần Thú</p>
+          <div class="oracle-actions">
+            <button id="btnOracleAllow" class="mythic-btn oracle-btn oracle-allow" type="button" title="Cho phép & khắc thành thói quen (+3% Lớn, không hỏi lại)">
+              ✅ Đồng ý
+            </button>
+            <button id="btnOracleForbid" class="mythic-btn oracle-btn oracle-forbid" type="button" title="Cấm vĩnh viễn hành động này (không tự làm nữa)">
+              ❌ Không đồng ý
+            </button>
+            <button id="btnOracleFree" class="mythic-btn oracle-btn oracle-free" type="button" title="Giao quyền tự quyết cho Sói Thần (+15% Sáng tạo, +1.5% Lớn)">
+              ⚖ Tùy Thần Thú
+            </button>
+          </div>
+        </div>
+
+        <!-- Thông báo Hậu Quả Nhân Quả Trễ Đã Nở -->
+        <div id="causalEchoBanner" class="causal-echo-banner hidden" role="status" aria-live="polite">
+          <div class="causal-echo-head">
+            <span id="causalEchoKicker" class="causal-echo-kicker">✦ HẬU QUẢ NHÂN QUẢ ĐÃ NỞ</span>
+            <span id="causalEchoOrigin" class="causal-echo-origin">Từ phán quyết trước</span>
+            <button id="btnCloseCausalEcho" class="icon-close-btn" type="button" aria-label="Đóng thông báo nhân quả">×</button>
+          </div>
+          <strong id="causalEchoTitle" class="causal-echo-title">Dư âm từ quá khứ</strong>
+          <p id="causalEchoDesc" class="causal-echo-desc">...</p>
+          <div id="causalEchoOutcome" class="causal-echo-outcome"></div>
+        </div>
+
+        <!-- Nút khôi phục HUD khi đang bật chế độ Toàn Cảnh Sạch (Ẩn toàn bộ HUD) -->
+        <div id="hudRestoreBar" class="hud-restore-bar hidden" role="group" aria-label="Điều khiển toàn cảnh">
+          <button id="btnHudFitClean" class="mythic-btn btn-hud-restore" type="button" title="Thu phóng vừa khít toàn bộ hòn đảo">
+            ⛶ Toàn đảo
+          </button>
+          <button id="btnRestoreHud" class="mythic-btn btn-gold btn-hud-restore" type="button" title="Hiện lại toàn bộ giao diện (Phím H)">
+            👁 Hiện giao diện <kbd class="keycap">H</kbd>
+          </button>
+        </div>
+
+        <!-- Màn hình tải tài nguyên -->
+        <div id="loadingOverlay" class="overlay-panel">
+          <div class="loading-card">
+            <span class="loading-crest" aria-hidden="true"></span>
+            <h2 class="loading-title">ĐẢO THẦN THOẠI</h2>
+            <p id="loadStatus" class="loading-status">Đang tách nền &amp; nạp tài nguyên Pixel Art...</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== THANH HUD NỔI TRÊN CÙNG ==================== -->
+    <header id="hudTopBar" class="hud-top-bar" aria-label="Chỉ số Đế chế và Sói Thần">
+      <!-- Cụm 1: Huy hiệu (Thanh Thiện/Ác đã ẩn để người chơi chỉ nhận biết qua biến hình của Sói Thần) -->
+      <div class="hud-zone hud-zone-brand">
+        <div class="brand-mark">
+          <span class="brand-crest" aria-hidden="true"></span>
+          <h1 class="brand-title">ĐẢO THẦN THOẠI</h1>
+        </div>
+      </div>
+
+      <!-- Nút thẻ nổi thu gọn tài nguyên cho iPhone Dọc/Ngang -->
+      <button
+        id="btnToggleResTag"
+        class="res-tag-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="empireStrip"
+        title="Mở / Thu gọn toàn bộ tài nguyên Đế chế"
+      >
+        <span class="res-tag-item"><span class="res-glyph res-pop" aria-hidden="true">●</span><strong id="tagPop">4/10</strong></span>
+        <span class="res-tag-item"><span class="res-glyph res-mana" aria-hidden="true">✦</span><strong id="tagMana">80</strong></span>
+        <span class="res-tag-item"><span class="res-glyph res-diamond" aria-hidden="true">💎</span><strong id="tagDiamond">0</strong></span>
+        <span id="tagSeason" class="res-tag-season" aria-hidden="true">🌸</span>
+        <span class="res-tag-caret" aria-hidden="true">▾</span>
+      </button>
+
+      <!-- Cụm 2: Dải 7 tài nguyên Đế chế (gồm Niềm tin & Kim cương) -->
+      <div id="empireStrip" class="hud-zone empire-strip" aria-label="Tài nguyên Đế chế">
+        <div id="chipPop" class="res-metric" title="Dân số hiện tại / Dân số tối đa (xây Nhà dân để tăng · phân công nghề qua thanh Nhân Lực)">
+          <span class="res-glyph res-pop" aria-hidden="true">●</span>
+          <span class="res-label">Dân</span>
+          <strong id="statPop" class="res-val">4/10</strong>
+        </div>
+        <div id="chipWood" class="res-metric" title="Gỗ (Phân công Thợ Chặt Gỗ ở thanh Nhân Lực)">
+          <span class="res-glyph res-wood" aria-hidden="true">■</span>
+          <span class="res-label">Gỗ</span>
+          <strong id="statWood" class="res-val">90</strong>
+        </div>
+        <div id="chipStone" class="res-metric" title="Đá & Quặng (Phân công Thợ Mỏ ở thanh Nhân Lực)">
+          <span class="res-glyph res-stone" aria-hidden="true">▲</span>
+          <span class="res-label">Đá</span>
+          <strong id="statStone" class="res-val">30</strong>
+        </div>
+        <div id="chipGrain" class="res-metric" title="Lương thực (Nông dân thu hoạch ở Đồng Nam · dùng để sinh con & cho Sói ăn)">
+          <span class="res-glyph res-grain" aria-hidden="true">◆</span>
+          <span class="res-label">Lúa</span>
+          <strong id="statGrain" class="res-val">55</strong>
+        </div>
+        <div id="chipMana" class="res-metric" title="Điểm Cầu Nguyện / Niềm Tin (Tín đồ cầu nguyện quanh Đền thờ · dùng niệm phép & nâng cấp Sói Mức 10)">
+          <span class="res-glyph res-mana" aria-hidden="true">✦</span>
+          <span class="res-label">Niềm tin</span>
+          <strong id="statMana" class="res-val">80/250</strong>
+        </div>
+        <div id="chipDiamond" class="res-metric" title="Kim Cương (Nhận từ Hiến Tế, Nhiệm Vụ, Sự Kiện Đảo & Phân Giải Trang Bị · dùng Cường Hóa và Nâng Cấp Sói Mức 10)">
+          <span class="res-glyph res-diamond" aria-hidden="true">💎</span>
+          <span class="res-label">Kim cương</span>
+          <strong id="statDiamond" class="res-val">0</strong>
+        </div>
+        <div class="res-metric" title="Độ tráng lệ (càng cao Vòng ảnh hưởng càng rộng)">
+          <span class="res-glyph res-imp" aria-hidden="true">★</span>
+          <span class="res-label">Tráng lệ</span>
+          <strong id="statImp" class="res-val">48</strong>
+        </div>
+        <button id="weatherChip" class="res-metric weather-chip is-sunny" type="button" title="Chuỗi Thời Tiết &amp; Mùa Vụ — bấm để xem hiệu ứng đang hoạt động">
+          <span id="weatherIcon" class="res-glyph" aria-hidden="true">☀</span>
+          <strong id="weatherLabel" class="res-val">Quang</strong>
+        </button>
+        <span id="seasonBadge" class="season-badge is-spring" title="Chu kỳ 4 mùa trên đảo">🌸 Xuân</span>
+      </div>
+
+      <!-- Dải chỉ số Tự Phát & Nhân Quả (Gọn, số thẳng hàng, không đóng khung thừa) -->
+      <div id="causalTopStrip" class="causal-top-strip" aria-label="Trạng thái Đảo Tự Phát & Nhân Quả">
+        <button id="btnOpenIslandPicker" class="cts-island-btn" type="button" title="Mở bản đồ Hành Trình 3 Hòn Đảo & xem luật môi trường">
+          <strong id="causalIslandText">☀ Bình Minh</strong>
+        </button>
+        <span class="cts-sep" aria-hidden="true">·</span>
+        <span class="cts-item cts-era" title="Kỷ Nguyên RPG hiện tại (Hồi I: Đợt 1–3 · Hồi II: Đợt 4–7 · Hồi III: Đợt 8–10)"><strong id="causalEraText">Hồi I · Khởi Nguyên</strong></span>
+        <span class="cts-sep" aria-hidden="true">·</span>
+        <span class="cts-item" title="Đợt quái hiện tại"><strong id="causalWaveText">Đợt 0/10</strong></span>
+        <span class="cts-sep" aria-hidden="true">·</span>
+        <span class="cts-item" title="Độ bền Đền Thờ Trung Tâm">Đền <strong id="causalAltarText">100%</strong></span>
+        <span class="cts-sep" aria-hidden="true">·</span>
+        <span class="cts-item" title="Lòng Kính Yêu của Dân Làng (≥80 hoặc ≤20 kích hoạt Khủng Hoảng)">💛 <strong id="causalDevotionText">35</strong></span>
+        <span class="cts-sep" aria-hidden="true">·</span>
+        <span class="cts-item" title="Nỗi Khiếp Sợ đối với Thần &amp; Sói (≥75 kích hoạt Khủng Hoảng)">⚡ <strong id="causalDreadText">12</strong></span>
+        <span class="cts-sep" aria-hidden="true">·</span>
+        <span class="cts-item cts-doctrine" title="Hướng học thuyết dẫn dắt Dân, Tháp Cấp 4 &amp; Hình Thái Sói"><strong id="causalDoctrineText">⚔ Chiến Trận</strong></span>
+        <span class="cts-sep" aria-hidden="true">·</span>
+        <span class="cts-item cts-diamond" title="Kim Cương dùng cường hóa Ấn Ký &amp; tẩy điểm">💎 <strong id="causalDiamondVal">0</strong></span>
+        <span id="causalThreatItem" class="cts-item cts-threat hidden" title="Áp lực Quái tăng thêm từ Khiếp Sợ &amp; Phán Quyết sai lầm">☠ <strong id="causalThreatText">+0%</strong></span>
+      </div>
+
+      <!-- Cụm 3: Tag Thần Thú + Ẩn HUD + Menu Cài đặt -->
+      <div class="hud-zone hud-zone-actions">
+        <div class="hud-action-btns">
+          <div id="wolfTagGroup" class="wolf-tag-group">
+            <span id="wolfTagAlertDot" class="wolf-tag-alert-dot hidden" aria-hidden="true" title="Có điểm Tiềm Năng, Ấn Ký mới hoặc có thể Đột Phá Thần Thú!"></span>
+            <span id="wolfEquipUpgradeBadge" class="wolf-equip-upgrade-badge hidden" aria-hidden="true" title="Có Ấn Ký mạnh hơn trong túi!">⬆</span>
+            <button
+              id="btnMind"
+              class="mythic-btn btn-drawer-toggle wolf-tag-btn"
+              type="button"
+              title="Mở / Đóng Bảng Tâm Trí, Ấn Ký &amp; Nâng Cấp (Phím C · Ấn Ký: I)"
+            >
+              <span id="wolfTagIcon" class="wolf-tag-icon" aria-hidden="true">🐺</span>
+              <span class="wolf-tag-body">
+                <span class="wolf-tag-top">
+                  <strong id="wolfTagStatus" class="wolf-tag-name">Thần Thú</strong>
+                  <span id="wolfTagUltBadge" class="wolf-tag-ult">35%</span>
+                </span>
+                <span class="wolf-tag-meters" aria-hidden="true">
+                  <span class="wt-meter wt-hp" title="Máu Thần Thú"><span id="wolfTagHpFill" class="wt-fill wt-hp-fill" style="width: 100%"></span></span>
+                  <span class="wt-meter-row">
+                    <span class="wt-meter wt-ult" title="Nộ Tuyệt Kỹ"><span id="wolfTagUltFill" class="wt-fill wt-ult-fill" style="width: 35%"></span></span>
+                    <span class="wt-meter wt-hunger" title="Độ Đói"><span id="wolfTagHungerFill" class="wt-fill wt-hunger-fill" style="width: 32%"></span></span>
+                  </span>
+                </span>
+              </span>
+              <kbd class="keycap">C</kbd>
+            </button>
+            <button
+              id="btnFocusWolf"
+              class="mythic-btn wolf-focus-btn"
+              type="button"
+              title="Lia camera về vị trí Sói Thần"
+              aria-label="Tìm Sói Thần"
+            >
+              🎯
+            </button>
+          </div>
+          <button id="btnToggleHud" class="mythic-btn btn-settings-gear" type="button" title="Ẩn toàn bộ giao diện để nhìn trọn đảo (Phím H)" aria-label="Ẩn giao diện">
+            👁
+          </button>
+
+          <div class="settings-anchor">
+            <button
+              id="btnSettingsMenu"
+              class="mythic-btn btn-settings-gear"
+              type="button"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="settingsPopover"
+              title="Cài đặt hệ thống (Toàn đảo, Thời gian, Âm thanh, Debug, Chơi lại)"
+            >
+              ⚙
+            </button>
+
+            <div id="settingsPopover" class="settings-popover hidden" role="menu" aria-label="Cài đặt hệ thống">
+              <div class="settings-head">
+                <span class="settings-title">CÀI ĐẶT HỆ THỐNG</span>
+                <span class="settings-sub">Phím tắt</span>
+              </div>
+              <button id="btnOverviewMenu" class="settings-item settings-item-mobile-zoom" type="button" role="menuitem" title="Thu phóng vừa khít toàn bộ hòn đảo">
+                <span class="settings-item-label">⛶ Thu gọn toàn đảo</span>
+                <kbd class="keycap">0</kbd>
+              </button>
+              <button id="btnTimeCycle" class="settings-item" type="button" role="menuitem" title="Đổi thời gian: Tự động / Ngày / Hoàng hôn / Đêm (T)">
+                <span class="settings-item-label">☀ Tự động</span>
+                <kbd class="keycap">T</kbd>
+              </button>
+              <button id="btnMute" class="settings-item" type="button" role="menuitem" title="Bật / Tắt âm thanh 8-bit (M)">
+                <span class="settings-item-label">Âm: Bật</span>
+                <kbd class="keycap">M</kbd>
+              </button>
+              <button id="btnDebug" class="settings-item" type="button" role="menuitem" title="Bật / Tắt khung Debug & Công cụ Test (F3)">
+                <span class="settings-item-label">Chế độ Debug</span>
+                <kbd class="keycap">F3</kbd>
+              </button>
+              <button id="btnOpenIslandMenu" class="settings-item" type="button" role="menuitem" title="Chọn 1 trong 3 Hòn Đảo Chiến Dịch với luật môi trường riêng">🗺 Hành Trình 3 Hòn Đảo</button>
+              <button id="btnRecords" class="settings-item" type="button" role="menuitem" title="Xem kỷ lục vĩnh viễn và huy hiệu chinh phục">🏆 Kỷ Lục &amp; Thành Tựu</button>
+              <div id="settingsDifficultyRow" class="settings-diff-row" aria-live="polite">
+                <span class="settings-item-label">Độ khó đảo</span>
+                <span id="settingsDifficultyBadge" class="settings-diff-badge">🌿 Chuẩn</span>
+              </div>
+              <div class="settings-divider" role="separator"></div>
+              <button id="btnManualSave" class="settings-item" type="button" role="menuitem" title="Lưu toàn bộ tiến trình hòn đảo ngay lập tức">
+                <span class="settings-item-label">💾 Lưu ngay</span>
+                <span id="saveTimeMeta" class="settings-item-meta">Chưa lưu</span>
+              </button>
+              <button id="btnExportSave" class="settings-item" type="button" role="menuitem" title="Sao chép mã Save để chuyển sang máy khác">📤 Xuất mã Save</button>
+              <button id="btnImportSave" class="settings-item" type="button" role="menuitem" title="Dán mã Save đã sao lưu để khôi phục đảo">📥 Nhập mã Save</button>
+              <button id="btnResetSave" class="settings-item settings-item-danger" type="button" role="menuitem" title="Mở xác nhận xóa bản lưu và chơi lại từ đầu">
+                <span class="settings-item-label">🔄 Chơi lại từ đầu</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== THANH PHÂN CÔNG NHÂN LỰC (− / +) ==================== -->
+    <div id="roleDock" class="workforce-rail" role="group" aria-label="Phân công vai trò dân làng">
+      <button
+        id="btnToggleWorkforce"
+        class="workforce-toggle-btn"
+        type="button"
+        aria-expanded="false"
+        aria-controls="workforceItems"
+        title="Mở / Thu gọn thanh phân công Nhân lực"
+      >
+        <span class="wf-toggle-ico" aria-hidden="true">👥</span>
+        <span class="wf-toggle-txt">Nhân lực</span>
+        <span id="workforceAlertDot" class="wf-alert-dot hidden" aria-hidden="true"></span>
+        <span class="wf-toggle-caret" aria-hidden="true">▾</span>
+      </button>
+      <span class="workforce-label">Nhân lực</span>
+      <div id="workforceItems" class="workforce-items">
+        <button id="btnWorkforceAuto" class="mythic-btn btn-sm" type="button" title="Tự động điều phối 5 nghề theo nhu cầu thực tế của đảo">⚡ Tự động: TẮT</button>
+        <div class="role-stepper" data-job-group="lumberjack" title="Thợ Chặt Gỗ (Khu Rừng Tây) — dùng [−] / [+] để điều chỉnh số lượng">
+          <button class="role-step-btn is-minus" type="button" data-role-job="lumberjack" data-role-delta="-1" aria-label="Giảm 1 Thợ Gỗ">−</button>
+          <span class="role-step-mid">
+            <span class="role-ico" aria-hidden="true">🪓</span>
+            <span class="role-name">Gỗ</span>
+            <strong id="cntLumberjack" class="role-cnt">0</strong>
+          </span>
+          <button class="role-step-btn is-plus" type="button" data-role-job="lumberjack" data-role-delta="1" aria-label="Tăng 1 Thợ Gỗ">+</button>
+        </div>
+
+        <div class="role-stepper" data-job-group="miner" title="Thợ Mỏ Đá (Khu Mỏ Đông) — dùng [−] / [+] để điều chỉnh số lượng">
+          <button class="role-step-btn is-minus" type="button" data-role-job="miner" data-role-delta="-1" aria-label="Giảm 1 Thợ Mỏ">−</button>
+          <span class="role-step-mid">
+            <span class="role-ico" aria-hidden="true">⛏</span>
+            <span class="role-name">Đá</span>
+            <strong id="cntMiner" class="role-cnt">0</strong>
+          </span>
+          <button class="role-step-btn is-plus" type="button" data-role-job="miner" data-role-delta="1" aria-label="Tăng 1 Thợ Mỏ">+</button>
+        </div>
+
+        <div class="role-stepper" data-job-group="farmer" title="Nông Dân (Đồng Ruộng Nam) — dùng [−] / [+] để điều chỉnh số lượng">
+          <button class="role-step-btn is-minus" type="button" data-role-job="farmer" data-role-delta="-1" aria-label="Giảm 1 Nông Dân">−</button>
+          <span class="role-step-mid">
+            <span class="role-ico" aria-hidden="true">🌾</span>
+            <span class="role-name">Lúa</span>
+            <strong id="cntFarmer" class="role-cnt">4</strong>
+          </span>
+          <button class="role-step-btn is-plus" type="button" data-role-job="farmer" data-role-delta="1" aria-label="Tăng 1 Nông Dân">+</button>
+        </div>
+
+        <div class="role-stepper" data-job-group="builder" title="Thợ Xây (Xây & sửa công trình) — dùng [−] / [+] để điều chỉnh số lượng">
+          <button class="role-step-btn is-minus" type="button" data-role-job="builder" data-role-delta="-1" aria-label="Giảm 1 Thợ Xây">−</button>
+          <span class="role-step-mid">
+            <span class="role-ico" aria-hidden="true">🔨</span>
+            <span class="role-name">Xây</span>
+            <strong id="cntBuilder" class="role-cnt">0</strong>
+          </span>
+          <button class="role-step-btn is-plus" type="button" data-role-job="builder" data-role-delta="1" aria-label="Tăng 1 Thợ Xây">+</button>
+        </div>
+
+        <div class="role-stepper" data-job-group="worshipper" title="Tín Đồ cầu nguyện quanh Đền Thờ sinh Niềm Tin — dùng [−] / [+] để điều chỉnh">
+          <button class="role-step-btn is-minus" type="button" data-role-job="worshipper" data-role-delta="-1" aria-label="Giảm 1 Tín Đồ">−</button>
+          <span class="role-step-mid">
+            <span class="role-ico" aria-hidden="true">✦</span>
+            <span class="role-name">Đền</span>
+            <strong id="cntWorshipper" class="role-cnt">0</strong>
+          </span>
+          <button class="role-step-btn is-plus" type="button" data-role-job="worshipper" data-role-delta="1" aria-label="Tăng 1 Tín Đồ">+</button>
+        </div>
+
+        <div id="militiaStepper" class="role-stepper is-militia" title="Dân Quân tuần tra quanh Tháp Canh &amp; Đền Thờ (mở khi tổng dân &gt; 20 · mỗi 2 dân hậu phương tuyển 1 lính, tối đa 6). Sói Thiện: Khiên Quang Minh · Sói Ác: Tiên Phong Cuồng Nộ">
+          <button id="btnMilitiaMinus" class="role-step-btn is-minus" type="button" data-militia-delta="-1" aria-label="Giảm 1 Dân Quân">−</button>
+          <span class="role-step-mid">
+            <span class="role-ico" aria-hidden="true">🛡</span>
+            <span class="role-name">Quân</span>
+            <strong id="cntMilitia" class="role-cnt">0/0</strong>
+          </span>
+          <button id="btnMilitiaPlus" class="role-step-btn is-plus" type="button" data-militia-delta="1" aria-label="Tuyển 1 Dân Quân">+</button>
+        </div>
+
+        <div class="workforce-meta-group">
+          <span class="workforce-meta" title="Dân trưởng thành đang nhàn rỗi sẵn sàng nhận nghề mới">
+            Rảnh: <strong id="cntIdle" class="role-cnt">0</strong>
+          </span>
+          <span class="workforce-meta" title="Em bé mới sinh sẽ lớn thành dân trưởng thành sau ~25s">
+            Trẻ: <strong id="cntChildren" class="role-cnt">0</strong>
+          </span>
+        </div>
+        <span id="roleAlertText" class="role-alert"></span>
+      </div>
+    </div>
+
+    <!-- ==================== NGĂN KÉO TÂM TRÍ SÓI, TRANG BỊ & NÂNG CẤP (ĐÓNG MẶC ĐỊNH) ==================== -->
+    <aside id="mindPanel" class="mind-drawer hidden" aria-label="Bảng Tâm Trí Sói Thần, Trang Bị và Nâng Cấp">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2 class="drawer-title">SÓI THẦN &amp; NHÂN QUẢ</h2>
+        </div>
+        <button id="btnCloseMind" class="icon-close-btn" type="button" title="Đóng bảng (Phím C)" aria-label="Đóng bảng Sói Thần">×</button>
+      </div>
+
+      <div class="drawer-tabs" role="tablist">
+        <button id="btnTabMind" class="drawer-tab is-active" type="button" role="tab" aria-selected="true">
+          Sói &amp; Chỉ Số
+        </button>
+        <button id="btnTabEquip" class="drawer-tab" type="button" role="tab" aria-selected="false">
+          Ấn Ký <span id="equipBadgeCount" class="tab-count">0</span><span id="equipTabUpgradeDot" class="tab-upgrade-dot hidden" title="Có Ấn Ký mạnh hơn trong túi!">⬆</span>
+        </button>
+        <button id="btnTabUpgrade" class="drawer-tab" type="button" role="tab" aria-selected="false">
+          Nhân Quả <span id="upgradeTabBadge" class="tab-count">0</span>
+        </button>
+      </div>
+
+      <!-- TAB 1: SÓI THẦN, CẤP RPG DUY NHẤT, HÌNH THÁI HỌC THUYẾT & CỔ NGỮ -->
+      <div id="mindTabMind" class="drawer-body">
+        <section id="rpgBuildSection" class="drawer-section rpg-build-section" aria-label="Cấp độ RPG và Cộng điểm Tiềm năng Sói Thần">
+          <div class="section-row-head">
+            <strong id="rpgLevelLabel" class="stage-name">Sói Thần Lv.1</strong>
+            <span id="rpgExpText" class="growth-pct">EXP 0 / 70</span>
+          </div>
+          <div class="stat-bar stat-bar-exp" title="Cấp độ RPG duy nhất: nhận EXP từ Quái, Boss &amp; Phán Quyết (+3 Điểm Tiềm Năng/cấp)">
+            <div id="rpgExpFill" class="stat-bar-fill fill-rpg-exp" style="width: 0%"></div>
+          </div>
+          <div id="rpgMilestonesRow" class="rpg-milestones-row" aria-label="Các mốc mở khóa kỹ năng theo cấp RPG">
+            <span data-ms-lv="5">Lv.5 Gầm</span>
+            <span aria-hidden="true">·</span>
+            <span data-ms-lv="7">Lv.7 2 Chân</span>
+            <span aria-hidden="true">·</span>
+            <span data-ms-lv="8">Lv.8 Khiên</span>
+            <span aria-hidden="true">·</span>
+            <span data-ms-lv="10">Lv.10 Thức Tỉnh</span>
+          </div>
+
+          <div id="wolfDoctrineFormBox" class="wolf-form-box" aria-label="Hình Thái Sói Thần theo Học Thuyết dẫn đầu">
+            <div class="wolf-form-head">
+              <strong id="wolfFormTitle" class="wolf-form-name">🐺 Sói Khởi Nguyên</strong>
+              <span id="wolfFormReq" class="wolf-form-req">0/25 điểm Học Thuyết</span>
+            </div>
+            <p id="wolfFormPassive" class="wolf-form-passive">Đạt 25 điểm Học Thuyết qua Phán Quyết để thức tỉnh Hình Thái &amp; Tuyệt Kỹ riêng.</p>
+            <p id="wolfFormUlt" class="wolf-form-ult">Tuyệt kỹ: Thánh Quang Hộ Đảo</p>
+          </div>
+
+          <div class="rpg-points-head">
+            <span class="section-kicker">Điểm Tiềm Năng: <strong id="rpgStatPointsBadge" class="rpg-pts-val">3</strong></span>
+            <button id="btnResetRpgStats" class="mythic-btn btn-sm rpg-reset-btn" type="button" title="Hoàn trả toàn bộ điểm STR/VIT/AGI/INT để cộng lại (40💎)">
+              ♻ Tẩy (40💎)
+            </button>
+          </div>
+          <div id="rpgStatAllocList" class="rpg-stat-list" role="group" aria-label="Phân bổ chỉ số STR VIT AGI INT"></div>
+
+          <div id="causalCombatSummary" class="causal-combat-summary" aria-label="Tổng hợp chỉ số chiến đấu &amp; tháp phòng thủ"></div>
+          <div id="wolfTalentsSummary" class="wolf-talents-summary hidden" aria-label="Thiên Phú kỹ năng đã chọn"></div>
+        </section>
+
+        <section id="questCard" class="drawer-quest legacy-god-section" aria-label="Nhiệm vụ huấn luyện của Thần">
+          <div class="quest-head">
+            <strong id="questTitle">📜 Nhiệm Vụ 1/10</strong>
+            <span id="questProg" class="quest-prog">0/1</span>
+          </div>
+          <div class="quest-progress-track" aria-hidden="true">
+            <div id="questBarFill" class="quest-progress-fill" style="width: 0%"></div>
+          </div>
+          <p id="questDesc" class="quest-desc">Trả lời 1 lần Thỉnh Ý của Sói Thần để định hình thói quen đầu tiên.</p>
+          <div class="quest-footer">
+            <div id="questReward" class="quest-reward">Thưởng: +30 Mana · +3% Lớn</div>
+            <button id="btnQuestGuide" class="mythic-btn btn-sm quest-guide-btn" type="button" title="Lia camera hoặc mở đúng mục tiêu của nhiệm vụ hiện tại">
+              🎯 Dẫn tới
+            </button>
+          </div>
+        </section>
+
+        <section class="drawer-section legacy-god-section">
+          <div class="section-row-head">
+            <span id="mindStage" class="stage-name">Mức 1/10 · Ấu Lang</span>
+            <div class="lv-step-group" role="group" aria-label="Thử cấp tiến hóa Sói (Lv 1-10)">
+              <button id="btnWolfLvDown" class="lv-step-btn debug-only hidden" type="button" title="Giảm 1 cấp Sói (Phím -)">−</button>
+              <strong id="mindGrowthPct" class="growth-pct">5.0%</strong>
+              <button id="btnWolfLvUp" class="lv-step-btn debug-only hidden" type="button" title="Tăng 1 cấp Sói qua mốc tiến hóa Lv 7 (Phím +)">+</button>
+            </div>
+          </div>
+          <div class="stat-bar stat-bar-lg" title="10 Mức Trưởng Thành (mỗi 10% = 1 Mức) · Mức 7 (60%): Hóa Hình Đứng 2 Chân Cơ Bắp!">
+            <div id="mindGrowthFill" class="stat-bar-fill fill-growth" style="width: 5%"></div>
+            <span class="growth-tick" style="left: 30%"></span>
+            <span class="growth-tick is-biped" style="left: 60%"></span>
+            <span class="growth-tick" style="left: 90%"></span>
+          </div>
+          <div class="growth-milestones">
+            <span>Mức 1</span>
+            <span>30%</span>
+            <span class="milestone-biped">60% · 2 Chân</span>
+            <span>90% · Cự Thú</span>
+          </div>
+        </section>
+
+        <section class="drawer-section" id="mindPersonalityBox" title="4 Trục Tính Cách &amp; 5 Hướng Thức Tỉnh của Sói Thần qua Thỉnh Thiên Ý">
+          <div class="section-row-head">
+            <span class="section-kicker">Hình Thái &amp; 4 Trục Tính Cách</span>
+            <strong id="mindPersonalityTitle" class="archetype-title">🐺 Khởi Nguyên Thuần Khiết</strong>
+          </div>
+          <div class="traits-grid">
+            <div class="trait-row"><span>Nhân Từ</span><div class="mw-bar"><div id="pFillKind" class="mw-fill good" style="width:50%"></div></div><strong id="pValKind" class="trait-num">50</strong></div>
+            <div class="trait-row"><span>Cần Mẫn</span><div class="mw-bar"><div id="pFillDil" class="mw-fill good" style="width:50%"></div></div><strong id="pValDil" class="trait-num">50</strong></div>
+            <div class="trait-row"><span>Tự Chủ</span><div class="mw-bar"><div id="pFillAuto" class="mw-fill spirit" style="width:50%"></div></div><strong id="pValAuto" class="trait-num">50</strong></div>
+            <div class="trait-row"><span>Tâm Linh</span><div class="mw-bar"><div id="pFillSpir" class="mw-fill spirit" style="width:50%"></div></div><strong id="pValSpir" class="trait-num">50</strong></div>
+          </div>
+          <div id="archPathGrid" class="arch-path-grid" aria-label="Tiến độ thức tỉnh 5 Hình Thái"></div>
+          <div class="arch-details">
+            <div id="mindArchPassive" class="arch-passive">✦ Nội tại: Đang định hình bản tính qua từng Thánh Chỉ...</div>
+            <div id="mindArchUlt" class="arch-ult">🌟 Tuyệt kỹ: Thánh Quang Hộ Đảo</div>
+            <div id="mindArchHint" class="arch-hint">Thỉnh Thiên Ý để thức tỉnh Hình Thái đặc trưng.</div>
+          </div>
+        </section>
+
+        <section class="drawer-section legacy-god-section">
+          <div class="vitals-grid">
+            <div class="vital-item">
+              <div class="vital-top">
+                <span>Năng lượng</span>
+                <strong id="mindEnergyText">86%</strong>
+              </div>
+              <div class="stat-bar">
+                <div id="mindEnergyFill" class="stat-bar-fill fill-energy" style="width: 86%"></div>
+              </div>
+            </div>
+            <div class="vital-item">
+              <div class="vital-top">
+                <span>Tâm trạng</span>
+                <strong id="mindMoodText">Bình thường</strong>
+              </div>
+              <div class="stat-bar">
+                <div id="mindMoodFill" class="stat-bar-fill fill-mood" style="width: 72%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="combat-strip" title="Sức mạnh chiến đấu của Sói Thần (tăng theo Thanh Trưởng Thành + Đài Chiến Thần + Trang Bị)">
+            <div class="combat-stat">
+              <span class="combat-lbl">HP</span>
+              <strong id="mindHpText">157/157</strong>
+            </div>
+            <div class="combat-stat">
+              <span class="combat-lbl">ATK</span>
+              <strong id="mindAtkText">21</strong>
+            </div>
+            <span id="mindShrineTag" class="shrine-bonus hidden">⛩ +0</span>
+            <div class="combat-stat combat-stat-right" title="Cảm hứng Sáng tạo (tăng khi chọn ⚖ Tùy Thần Thú -> x2 hiệu quả hành động)">
+              <span class="combat-lbl">Sáng tạo</span>
+              <strong id="mindCreativityText">10%</strong>
+            </div>
+          </div>
+
+          <div class="bond-line">
+            <span class="bond-lbl">Gắn kết với Thần</span>
+            <strong id="mindBondText">Tin tưởng (+20)</strong>
+          </div>
+        </section>
+
+        <section class="drawer-section" id="mindBlessingsSection" aria-label="Cổ Ngữ Chiến Đấu của Sói Thần">
+          <div class="section-row-head blessing-sec-head">
+            <span class="section-kicker kicker-gold">Cổ Ngữ: <span id="mindBlessingCount">0</span>/15</span>
+            <div class="blessing-head-actions">
+              <button id="btnResetBlessings" class="mythic-btn btn-sm blessing-reset-btn is-dim" type="button" title="Tẩy toàn bộ Cổ Ngữ thường để chọn lại hướng build mới (tốn 60💎, hoàn lại lượt rút miễn phí)">
+                ♻ Tẩy (60💎)
+              </button>
+              <button id="btnDrawBlessing" class="mythic-btn btn-gold btn-sm blessing-draw-btn" type="button" title="Mở rút ngẫu nhiên 1 trong 3 Cổ Ngữ Chiến Đấu">
+                🎲 Rút (Miễn phí)
+              </button>
+            </div>
+          </div>
+          <div id="mindBlessingsList" class="blessing-chip-list">
+            <span class="blessing-empty">Chiến thắng Đợt quái hoặc bấm Rút để chọn ngẫu nhiên 1 trong 20 Cổ Ngữ Chiến Đấu!</span>
+          </div>
+        </section>
+
+        <section class="drawer-section legacy-god-section">
+          <div class="section-kicker">Phép thuật Sói đã học</div>
+          <div class="spells-grid" title="Học phép bằng cách nhìn Thần làm mẫu (niệm Mưa/Sét trong 280px quanh Sói 3 lần -> 100%)">
+            <div class="spell-prog-item">
+              <div class="vital-top">
+                <span>☁ Mưa</span>
+                <strong id="mindSpellRainPct">0%</strong>
+              </div>
+              <div class="stat-bar">
+                <div id="mindSpellRainFill" class="stat-bar-fill fill-spell-rain" style="width: 0%"></div>
+              </div>
+            </div>
+            <div class="spell-prog-item">
+              <div class="vital-top">
+                <span>⚡ Sét</span>
+                <strong id="mindSpellLightPct">0%</strong>
+              </div>
+              <div class="stat-bar">
+                <div id="mindSpellLightFill" class="stat-bar-fill fill-spell-light" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="drawer-actions-row">
+            <button id="btnGrowBoost" class="mythic-btn btn-gold debug-only hidden" type="button" title="Chỉ hiện khi bật Debug: tăng thử +10% Trưởng Thành">
+              +Lớn (+10%)
+            </button>
+            <button id="btnCreatureMiracle" class="mythic-btn btn-cyan btn-full" type="button" title="Kích hoạt Phép Mưa/Sét đã học của Sói Thần">
+              Học Phép
+            </button>
+          </div>
+        </section>
+
+        <p id="mindThought" class="mind-thought legacy-god-section">Tò mò khám phá hòn đảo...</p>
+
+        <section class="drawer-section legacy-god-section" title="Nhấp vào biểu tượng (? / ✅ / ❌ / ⚖) bên phải để đổi Thánh Chỉ bất cứ lúc nào">
+          <div class="decree-group">
+            <div class="section-kicker kicker-good">Thánh Chỉ Hộ Đảo</div>
+            <div class="mw-row"><span>Ăn Lúa</span><div class="mw-bar"><div id="wFillGrain" class="mw-fill good" style="width:33%"></div></div><button id="wValGrain" class="mw-decree-btn" type="button" data-decree-act="EAT_GRAIN" title="Nhấp để đổi Thánh Chỉ">?</button></div>
+            <div class="mw-row"><span>Giúp Làng</span><div class="mw-bar"><div id="wFillHelp" class="mw-fill good" style="width:22%"></div></div><button id="wValHelp" class="mw-decree-btn" type="button" data-decree-act="HELP_VILLAGE" title="Nhấp để đổi Thánh Chỉ">?</button></div>
+            <div class="mw-row"><span>Ban Phước</span><div class="mw-bar"><div id="wFillDance" class="mw-fill good" style="width:25%"></div></div><button id="wValDance" class="mw-decree-btn" type="button" data-decree-act="ENTERTAIN_VILLAGERS" title="Nhấp để đổi Thánh Chỉ">?</button></div>
+            <div class="mw-row"><span>Bảo Vệ</span><div class="mw-bar"><div id="wFillDefend" class="mw-fill good" style="width:37%"></div></div><button id="wValDefend" class="mw-decree-btn" type="button" data-decree-act="DEFEND_VILLAGE" title="Nhấp để đổi Thánh Chỉ">?</button></div>
+          </div>
+
+          <div class="decree-group">
+            <div class="section-kicker kicker-evil">Thánh Chỉ Bản Năng</div>
+            <div class="mw-row"><span>Ăn Dân</span><div class="mw-bar"><div id="wFillVillager" class="mw-fill evil" style="width:28%"></div></div><button id="wValVillager" class="mw-decree-btn" type="button" data-decree-act="EAT_VILLAGER" title="Nhấp để đổi Thánh Chỉ">?</button></div>
+            <div class="mw-row"><span>Phá Nhà</span><div class="mw-bar"><div id="wFillSmash" class="mw-fill evil" style="width:25%"></div></div><button id="wValSmash" class="mw-decree-btn" type="button" data-decree-act="SMASH_BUILDING" title="Nhấp để đổi Thánh Chỉ">?</button></div>
+            <div class="mw-row"><span>Hù Dọa</span><div class="mw-bar"><div id="wFillTerror" class="mw-fill evil" style="width:25%"></div></div><button id="wValTerror" class="mw-decree-btn" type="button" data-decree-act="TERRORIZE_VILLAGERS" title="Nhấp để đổi Thánh Chỉ">?</button></div>
+          </div>
+
+          <div class="decree-group">
+            <div class="section-kicker kicker-gold">Tương Tác Đảo (<span id="islandDecreeCount">0/20</span>)</div>
+            <div id="islandDecreeList" class="island-decree-list"></div>
+          </div>
+        </section>
+
+        <section class="drawer-section drawer-log-section legacy-god-section">
+          <div class="section-kicker">Nhật ký Sói Thần</div>
+          <ul id="mindLog" class="mind-log">
+            <li>Khởi đầu: Sói Con chưa định hình tính cách.</li>
+          </ul>
+        </section>
+      </div>
+
+      <!-- TAB 2: KHO ĐỒ & 4 ẤN KÝ THẦN THÚ -->
+      <div id="mindTabEquip" class="drawer-body equip-tab-body hidden">
+        <div class="equip-essence-bar">
+          <span class="essence-label">💎 Kim Cương: <strong id="equipEssenceText">0</strong></span>
+          <div class="equip-salvage-bar">
+            <button id="btnAutoEquipBest" class="mythic-btn btn-sm btn-auto-equip" type="button" title="Tự động mặc Ấn Ký mạnh nhất cho cả 4 ô từ túi đồ">⚡ Mặc mạnh nhất</button>
+            <button id="btnSalvageCommon" class="mythic-btn btn-sm" type="button" title="Phân giải nhanh toàn bộ đồ Thường chưa khóa trong kho">Rã Thường</button>
+            <button id="btnSalvageUpToRare" class="mythic-btn btn-sm" type="button" title="Phân giải nhanh toàn bộ đồ Thường & Hiếm chưa khóa trong kho">Rã ≤ Hiếm</button>
+            <button id="btnSalvageAll" class="mythic-btn btn-sm btn-danger-soft" type="button" title="Phân giải toàn bộ đồ chưa khóa trong kho (không đụng đồ đang mặc hoặc đã khóa 🔒)">Rã Hết</button>
+          </div>
+        </div>
+
+        <div class="equip-two-col">
+          <div class="equip-col-left">
+            <section class="drawer-section">
+              <div class="section-kicker">4 Ấn Ký Xoay Quanh Thần Thú</div>
+              <div class="equip-slots-grid" id="equipSlotsGrid">
+                <button class="equip-slot-card" data-slot="armor" type="button">
+                  <span class="eq-slot-lbl">🛡 Ấn Giáp</span>
+                  <strong class="eq-slot-name">Trống</strong>
+                </button>
+                <button class="equip-slot-card" data-slot="crest" type="button">
+                  <span class="eq-slot-lbl">🔮 Thần Ấn</span>
+                  <strong class="eq-slot-name">Trống</strong>
+                </button>
+                <button class="equip-slot-card" data-slot="claw" type="button">
+                  <span class="eq-slot-lbl">⚔ Ấn Trảo</span>
+                  <strong class="eq-slot-name">Trống</strong>
+                </button>
+                <button class="equip-slot-card" data-slot="collar" type="button">
+                  <span class="eq-slot-lbl">💠 Ấn Vòng</span>
+                  <strong class="eq-slot-name">Trống</strong>
+                </button>
+              </div>
+              <div id="equipSetSummary" class="equip-set-box">Chưa kích hoạt Hiệu Ứng Bộ (2/4 món · săn Boss rơi 3 Bộ Độc Quyền).</div>
+              <div id="equipResonanceBox" class="equip-resonance-box hidden"></div>
+            </section>
+
+            <section class="drawer-section">
+              <div class="equip-inv-head">
+                <span class="section-kicker">Kho Đền Thờ (<strong id="equipInvCount">0/16</strong>)</span>
+                <span class="equip-hint">Chạm để so sánh &amp; Mặc</span>
+              </div>
+              <div id="equipInventoryGrid" class="equip-inv-grid"></div>
+            </section>
+          </div>
+
+          <div class="equip-col-right">
+            <div id="equipInspectorEmpty" class="equip-inspector-empty">
+              <span>Chọn 1 Ấn Ký bên trái để xem chi tiết &amp; so sánh chỉ số.</span>
+            </div>
+            <section id="equipInspector" class="equip-inspector hidden">
+              <div class="eq-insp-head">
+                <strong id="eqInspName">Tên trang bị</strong>
+                <span id="eqInspRarity" class="eq-insp-rar">Thường</span>
+              </div>
+              <div id="eqInspMeta" class="eq-insp-meta"></div>
+              <div id="eqInspSetNotice" class="eq-insp-set-notice hidden"></div>
+              <ul id="eqInspStats" class="eq-insp-stats"></ul>
+              <div class="eq-insp-actions">
+                <button id="btnEqToggle" class="mythic-btn btn-gold" type="button">Mặc</button>
+                <button id="btnEqEnchant" class="mythic-btn btn-cyan" type="button">Cường Hóa</button>
+                <button id="btnEqSalvage" class="mythic-btn btn-sm" type="button">Phân Giải</button>
+              </div>
+              <div class="eq-insp-actions eq-insp-actions-secondary">
+                <button id="btnEqLock" class="mythic-btn btn-sm" type="button" title="Khóa trang bị để tránh rã nhầm">🔒 Khóa</button>
+                <button id="btnEqReroll" class="mythic-btn btn-sm" type="button" title="Roll lại dòng chỉ số ngẫu nhiên (giữ nguyên phẩm chất, bộ & cấp)">🎲 Tẩy (35💎)</button>
+                <button id="btnEqAscend" class="mythic-btn btn-sm btn-gold" type="button" title="Nâng phẩm chất trang bị bằng Kim Cương">⬆ Thăng Phẩm</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: HỌC THUYẾT, THÁP CẤP 4 & BIÊN NIÊN SỬ NHÂN QUẢ -->
+      <div id="mindTabUpgrade" class="drawer-body hidden">
+        <section id="doctrineProgressSection" class="drawer-section doctrine-section" aria-label="4 Học Thuyết định hướng Dân, Tháp Cấp 4 &amp; Hình Thái Sói">
+          <div class="section-row-head">
+            <span class="section-kicker">4 Học Thuyết &amp; Quy Hoạch Tự Phát</span>
+            <strong id="doctrineLeadLabel" class="archetype-title">⚔ Chiến Trận</strong>
+          </div>
+          <div id="doctrineBarsBox" class="doctrine-bars-box"></div>
+          <div id="tier4TowerStatus" class="tier4-status-line">🔒 Tháp Cấp 4 Tối Thượng: mở khóa khi Học Thuyết dẫn đầu đạt 35 điểm.</div>
+          <div id="storyArcStatusLine" class="story-arc-status-line">📖 Chuỗi Nhân Quả 3 Hồi: bắt đầu từ Đợt 2.</div>
+          <p id="autoBuildStatusHint" class="auto-build-hint">Dân làng đang tự vận hành và dựng công trình theo Phán Quyết của Thần.</p>
+        </section>
+
+        <section id="causalChronicleSection" class="drawer-section chronicle-section" aria-label="Biên niên sử Phán quyết &amp; Hậu quả Nhân quả">
+          <div class="section-row-head">
+            <span class="section-kicker">Biên Niên Sử Nhân Quả</span>
+            <strong id="causalPendingEchoMeta" class="chronicle-pending-meta">⏳ 0 hạt đang ủ</strong>
+          </div>
+          <div id="causalChronicleList" class="chronicle-list">
+            <p class="chronicle-empty">Chưa có Phán Quyết nào. Mỗi lựa chọn giữa Dân Làng và Sói Thần sẽ để lại dấu ấn trực tiếp và mầm nhân quả ẩn.</p>
+          </div>
+        </section>
+
+        <section id="apexLockedBox" class="apex-locked-card legacy-god-section">
+          <div class="apex-lock-icon" aria-hidden="true">🔒</div>
+          <h3 class="apex-lock-title">NÂNG CẤP THẦN LỰC CỰ THÚ</h3>
+          <p class="apex-lock-desc">
+            Mở khóa khi Sói đạt <strong>Mức 10 (≥90%)</strong> để cường hóa vĩnh viễn 5 nhánh đột phá bằng 💎 Kim Cương.
+          </p>
+          <div class="apex-lock-progress">
+            <div class="section-row-head">
+              <span>Tiến độ Trưởng Thành</span>
+              <strong id="apexUnlockPct" class="growth-pct">5.0% / 100%</strong>
+            </div>
+            <div class="stat-bar stat-bar-lg">
+              <div id="apexUnlockFill" class="stat-bar-fill fill-growth" style="width: 5%"></div>
+            </div>
+          </div>
+        </section>
+
+        <div id="apexUnlockedBox" class="apex-unlocked-wrap legacy-god-section hidden">
+          <div class="apex-currency-bar">
+            <span class="apex-curr-item">💎 Kim Cương: <strong id="apexDiamondVal">0</strong></span>
+            <span class="apex-curr-item">✦ Điểm Đột Phá: <strong id="apexPointsVal">0/20</strong></span>
+          </div>
+          <div class="apex-reset-row">
+            <p class="apex-intro">
+              Chọn 5 nhánh đột phá bằng 💎 (tối đa <strong>20 điểm</strong> · Lv.8 mở <strong>Thức Tỉnh</strong>).
+            </p>
+            <button id="btnResetApex" class="mythic-btn btn-sm apex-reset-btn is-dim" type="button" title="Tẩy điểm Apex (tốn 80💎, hoàn lại 70% tổng Kim Cương đã tiêu)">
+              ♻ Tẩy Apex (80💎)
+            </button>
+          </div>
+          <div id="apexUpgradeList" class="apex-upgrade-list"></div>
+          <section id="apexEndlessBox" class="apex-endless-box hidden">
+            <div class="apex-endless-head">
+              <span class="apex-endless-title">🔥 Lò Luyện Kim Cương Vô Hạn (Đợt 11+)</span>
+            </div>
+            <div class="apex-endless-grid">
+              <button id="btnEndlessArmor" class="mythic-btn btn-cyan apex-endless-btn" type="button" title="+4% MaxHP & +2% Giảm ST mỗi cấp (trần tổng DR 78%)">
+                🛡 Rèn Giáp Vô Hạn (Lv.0 · 55💎)
+              </button>
+              <button id="btnEndlessMight" class="mythic-btn btn-gold apex-endless-btn" type="button" title="+6% ATK & +3% ST phép của Sói mỗi cấp">
+                ⚔ Rèn Lực Vô Hạn (Lv.0 · 55💎)
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ==================== THANH ĐIỀU KHIỂN CHIA TAB CẠNH DƯỚI ==================== -->
+    <footer id="commandDock" class="command-dock" aria-label="Thanh điều khiển Xây dựng, Phép thuật và Đền thờ">
+      <div class="dock-pc-main">
+        <!-- Luôn hiện: Bàn Tay mặc định -->
+        <div class="dock-fixed-left">
+          <button id="btnTouchHand" class="mythic-btn tool-hand is-selected" type="button" data-hotkey="Esc" title="Chế độ Bàn Tay: chạm/kéo nhặt đồ, di chuyển Sói, kéo bản đồ [Phím Esc]">
+            ✋ <span class="lbl-full">Bàn Tay</span><span class="lbl-short">Tay</span>
+          </button>
+        </div>
+
+        <!-- Trung tâm: Chuyển Tab (Xây Dựng / Phép Thuật / Đền Thờ) + Nội dung Tab -->
+        <div class="dock-tabbed-core">
+          <div class="dock-tab-switcher" role="tablist" aria-label="Nhóm lệnh Thần linh">
+            <button class="dock-tab-btn is-active" type="button" role="tab" aria-selected="true" data-dock-tab="build" data-hotkey="B" title="Mở nhóm lệnh Xây Dựng công trình [Phím B]">
+              <span class="lbl-full">Xây Dựng</span><span class="lbl-short">Xây</span>
+            </button>
+            <button class="dock-tab-btn" type="button" role="tab" aria-selected="false" data-dock-tab="spell" data-hotkey="E" title="Mở nhóm lệnh Phép Thuật Thần linh [Phím E]">
+              <span class="lbl-full">Phép Thuật</span><span class="lbl-short">Phép</span>
+            </button>
+            <button class="dock-tab-btn" type="button" role="tab" aria-selected="false" data-dock-tab="altar" data-hotkey="F" title="Mở nhóm lệnh Đền Thờ &amp; Đại Lễ Kì Tích [Phím F]">
+              <span class="lbl-full">Đền Thờ</span><span class="lbl-short">Đền</span>
+            </button>
+          </div>
+
+          <div class="dock-tab-panels">
+            <!-- Tab 1: Xây Dựng -->
+            <div id="dockPanelBuild" class="dock-panel" data-dock-panel="build" role="tabpanel">
+              <button id="btnBuildHouse" class="mythic-btn btn-build" type="button" title="Nhà Dân (+4 Dân tối đa, +18 Tráng lệ · Tối đa 6 nhà)">
+                <span class="bld-title">Nhà Dân <span class="bld-cap">1/6</span></span> <small>40G</small>
+              </button>
+              <button id="btnBuildGranary" class="mythic-btn btn-build" type="button" title="Kho Lương Thực (55 Gỗ + 15 Đá · +45% sản lượng lúa · Tối đa 3)">
+                <span class="bld-title">Kho Lúa <span class="bld-cap">0/3</span></span> <small>55G·15Đ</small>
+              </button>
+              <button id="btnBuildDock" class="mythic-btn btn-cyan" type="button" title="Bến Thuyền Đánh Cá (50 Gỗ + 15 Đá · đặt ở bãi cát ven biển: tự đánh cá tăng Lương Thực &amp; tăng cơ hội thấy Rương Kho Báu, nhưng dễ thu hút Hải Quái · Tối đa 3)">
+                <span class="bld-title">⛵ Bến Thuyền <span class="bld-cap">0/3</span></span> <small>50G·15Đ</small>
+              </button>
+              <button id="btnBuildMarket" class="mythic-btn btn-gold" type="button" title="Chợ Đảo (60 Gỗ + 25 Đá · giao thương tạo Kim Cương 💎 định kỳ · Tối đa 3)">
+                <span class="bld-title">🏪 Chợ <span class="bld-cap">0/3</span></span> <small>60G·25Đ</small>
+              </button>
+              <button id="btnBuildSchool" class="mythic-btn btn-cyan" type="button" title="Trường Học (55 Gỗ + 35 Đá + 15 Mana · tăng tốc độ dân làm việc &amp; giúp Sói học phép nhanh hơn · Tối đa 2)">
+                <span class="bld-title">🏫 Trường <span class="bld-cap">0/2</span></span> <small>55G·35Đ·15M</small>
+              </button>
+              <button id="btnBuildTower" class="mythic-btn btn-defense" type="button" title="Tháp Canh phòng thủ (45 Gỗ + 25 Đá · tự động bắn tên ánh sáng tầm 275px · Tối đa 4)">
+                <span class="bld-title">🗼 Tháp Canh <span class="bld-cap">0/4</span></span> <small>45G·25Đ</small>
+              </button>
+              <button id="btnBuildShrine" class="mythic-btn btn-shrine" type="button" title="Đài Chiến Thần (35 Gỗ + 45 Đá + 25 Mana · +60 HP &amp; +12 ATK cho Sói + hồi máu khi đứng gần · Tối đa 3)">
+                <span class="bld-title">⛩ Đài Thần <span class="bld-cap">0/3</span></span> <small>35G·45Đ·25M</small>
+              </button>
+              <button id="btnBuildWonder" class="mythic-btn btn-gold" type="button" title="Tượng Thần / Kỳ Quan (90 Gỗ + 50 Đá + 60 Mana · +140 Tráng lệ · Tối đa 1)">
+                <span class="bld-title">Tượng Thần <span class="bld-cap">0/1</span></span> <small>90G·50Đ·60M</small>
+              </button>
+            </div>
+
+            <!-- Tab 2: Phép Thuật -->
+            <div id="dockPanelSpell" class="dock-panel hidden" data-dock-panel="spell" role="tabpanel">
+              <button id="btnSpellRain" class="mythic-btn btn-rain" type="button" data-hotkey="1" title="Mưa Phép (15M · Hồi 4s): Chạm/kéo ngắm trên đảo rồi thả tay để niệm [Phím 1]">
+                <kbd class="keycap">1</kbd> ☁ Mưa <small>15M</small>
+              </button>
+              <button id="btnSpellLightning" class="mythic-btn btn-lightning" type="button" data-hotkey="2" title="Giáng Sét (25M · Hồi 3.5s): Gây sát thương &amp; Ngắt Chiêu Boss (+18M) [Phím 2]">
+                <kbd class="keycap">2</kbd> ⚡ Sét <small>25M</small>
+              </button>
+              <button id="btnSpellShield" class="mythic-btn btn-shield" type="button" data-hotkey="3" title="Khiên Thánh (20M · Hồi 8s): Hồi máu Sói &amp; sửa công trình quanh vùng chạm [Phím 3]">
+                <kbd class="keycap">3</kbd> 🛡 Khiên <small>20M</small>
+              </button>
+              <button id="btnSpellMeteor" class="mythic-btn btn-meteor" type="button" data-hotkey="4" title="Thiên Thạch (35M · Hồi 10s): 160 ST diện rộng &amp; Ngắt Chiêu Boss [Phím 4]">
+                <kbd class="keycap">4</kbd> ☄ Thiên Thạch <small>35M</small>
+              </button>
+            </div>
+
+            <!-- Tab 3: Đền Thờ -->
+            <div id="dockPanelAltar" class="dock-panel hidden" data-dock-panel="altar" role="tabpanel">
+              <button id="btnAltarBloom" class="mythic-btn btn-bloom" type="button" title="Đền Thờ ban phước sinh sôi (15M): hồi +25% HP mọi công trình &amp; Đền Thờ, đồng thời tăng x2 tốc độ sinh sản &amp; trẻ trưởng thành trong 20s!">
+                🌿 Sinh Sôi <small>15M</small>
+              </button>
+              <button id="btnOffering" class="mythic-btn btn-gold" type="button" title="Hiến tế 40 Gỗ · 25 Đá · 25 Lúa tại Đền Thờ -&gt; +45 Niềm Tin · +18 Kim Cương · +2% Lớn · +22% Phúc Lành">
+                ⛩ Hiến Tế <small>40G·25Đ·25L</small>
+              </button>
+              <button id="btnTradeSurplus" class="mythic-btn btn-cyan is-dim" type="button" title="Yêu cầu đã xây Chợ Giao Thương: đổi 72 Gỗ · 64 Lúa lấy +42 Đá · +15 Kim Cương · +15% Lễ Hội (mỗi Chợ còn tự sinh +1 Kim Cương mỗi 35s)">
+                ⚖ Đổi Hàng <small>🔒 Cần Chợ</small>
+              </button>
+              <button id="btnFestival" class="mythic-btn btn-festival" type="button" title="Phúc Lành Lễ Hội Làng: đạt 100% tự mở Lễ Hội 22s, hoặc bấm khi ≥60% kèm 80 Lúa để mở Lễ Hội sớm ngay lập tức!">
+                🏮 Lễ Hội <small id="festivalPctText">0%</small>
+              </button>
+              <button id="btnMilitaryTech" class="mythic-btn btn-defense is-dim" type="button" title="Rèn Quân Đảo: Tiêu thụ Gỗ · Đá · Lúa để tăng vĩnh viễn +15% HP &amp; Sát thương cho toàn bộ Dân Quân &amp; Tháp Canh mỗi cấp!">
+                ⚔ Rèn Quân <small id="militaryTechMeta">Lv.0 · 250G·250Đ·400L</small>
+              </button>
+              <button id="btnMiracleStorm" class="mythic-btn btn-miracle-storm is-dim" type="button" title="Đại Lễ Kì Tích (Mở ở 15 Dân · 75M): Giáng 7 tia sét thần phạt toàn đảo lên Hải Quái &amp; Thần Thú Địch!">
+                ⚡ Bão Sét <small id="miracleStormMeta">🔒15D</small>
+              </button>
+              <button id="btnMiracleGoldRain" class="mythic-btn btn-miracle-gold is-dim" type="button" title="Đại Lễ Kì Tích (Mở ở 25 Dân · 95M): Mưa Vàng toàn đảo hồi đầy HP công trình, dân &amp; Sói, xóa Mùa Hạn, +15💎!">
+                🌧 Mưa Vàng <small id="miracleGoldMeta">🔒25D</small>
+              </button>
+              <button id="btnMiracleTitan" class="mythic-btn btn-miracle-titan is-dim" type="button" title="Đại Lễ Kì Tích (Mở ở 35 Dân · 115M): Hóa Khổng Lồ Sói Thần 18 giây (1.42x lớn, +80% ATK, +50% tốc đánh, miễn kiệt sức)!">
+                🐺 Khổng Lồ <small id="miracleTitanMeta">🔒35D</small>
+              </button>
+              <button id="btnMakeHungry" class="mythic-btn btn-accent debug-only hidden" type="button" title="Chỉ hiện khi bật Debug: tăng độ đói để test AI">
+                Sói Đói (Debug)
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Luôn hiện: Chiến đấu (Tuyệt Kỹ & Gọi Đợt) + Zoom Camera -->
+      <div class="dock-fixed-right">
+        <div class="dock-combat-cluster">
+          <div class="wolf-skill-stack">
+            <div class="wolf-mini-skills-row" role="group" aria-label="Kỹ năng chủ động của Sói Thần">
+              <button id="btnWolfSkillE" class="mythic-btn btn-wolf-mini btn-wolf-quake is-dim" type="button" data-hotkey="E" title="🌊 Gầm Địa Chấn (Mở khóa ở Mức 5 · Hồi 14s · Phím E)">
+                <span class="lbl-full">🔒 Lv5</span><span class="lbl-short">🔒5</span>
+              </button>
+              <button id="btnWolfSkillT" class="mythic-btn btn-wolf-mini btn-wolf-aegis is-dim" type="button" data-hotkey="T" title="🛡 Khiên Nguyên Tố (Mở khóa ở Mức 8 · Hồi 18s · Phím T)">
+                <span class="lbl-full">🔒 Lv8</span><span class="lbl-short">🔒8</span>
+              </button>
+            </div>
+            <button id="btnWolfLv7Skill" class="mythic-btn btn-lv7-skill is-dim" type="button" data-hotkey="Q" title="Kỹ Năng Chủ Động Thức Tỉnh (Mở khóa ở Mức 7 — Dạng 2 Chân · Phím Q)">
+              <span class="lbl-full">🔒 Kỹ năng Lv7</span><span class="lbl-short">🔒 Lv7</span>
+            </button>
+          </div>
+          <button id="btnWolfUlt" class="mythic-btn btn-ult is-dim" type="button" data-hotkey="R" title="Tuyệt Kỹ Chủ Động của Sói Thần khi đạt 100% Nộ / Linh Khí (Phím R)">
+            🌟 Tuyệt Kỹ <small>(35%)</small>
+          </button>
+          <button id="btnAutoUltToggle" class="mythic-btn btn-auto-ult is-active" type="button" aria-pressed="true" title="Tự động kích hoạt Tuyệt Kỹ &amp; Chiêu thức Sói Thần khi giao tranh">
+            🤖 Tự chiêu: BẬT
+          </button>
+          <button id="btnCallWave" class="mythic-btn btn-wave" type="button" data-hotkey="G" title="Gọi đợt quái xâm lăng tiếp theo ngay lập tức (+12/+6💎, -6s hồi chiêu Sói · Phím G)">
+            ⚔ Gọi Đợt <small>(+12💎)</small>
+          </button>
+          <button id="btnGameSpeed" class="mythic-btn btn-speed" type="button" data-hotkey="X" title="Chuyển đổi tốc độ chiến đấu tự động 1x / 2x (Phím X)">
+            ⏩ 1x
+          </button>
+          <button id="btnPeacePause" class="mythic-btn btn-peace" type="button" data-hotkey="P" aria-pressed="false" title="Chế độ Bình Yên: tạm dừng đồng hồ đợt quái">
+            🕊 <span class="lbl-full">Bình Yên</span><span class="lbl-short">Yên</span> <small>TẮT</small>
+          </button>
+        </div>
+        <div class="zoom-cluster" role="group" aria-label="Thu phóng Camera">
+          <button id="btnZoomOut" class="mythic-btn btn-zoom" type="button" title="Thu nhỏ sâu để quan sát trọn toàn đảo (Cuộn chuột xuống)">−</button>
+          <button id="btnZoomReset" class="mythic-btn btn-zoom-reset" type="button" data-hotkey="0" title="Thu phóng vừa khít toàn bộ hòn đảo [Phím 0]">Toàn đảo</button>
+          <button id="btnZoomIn" class="mythic-btn btn-zoom" type="button" title="Phóng to cận cảnh (Cuộn chuột lên)">+</button>
+        </div>
+      </div>
+    </footer>
+    <div id="pcTooltip" class="pc-tooltip hidden" role="tooltip" aria-hidden="true"></div>
+    <!-- ==================== BẢNG CHỌN TIẾP TỤC / CHƠI MỚI KHI MỞ GAME ==================== -->
+    <div id="saveChoiceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="saveChoiceTitle">
+      <div class="save-choice-card">
+        <span class="loading-crest" aria-hidden="true"></span>
+        <h2 id="saveChoiceTitle" class="modal-ancient-title">Hành Trình Đảo Thần Thoại</h2>
+        <p class="modal-ancient-sub">Tìm thấy bản lưu trước đó trên thiết bị này.</p>
+
+        <div id="saveChoiceSummary" class="save-summary-box" aria-label="Tóm tắt bản lưu">
+          <div class="save-summary-row">
+            <span class="save-summary-label">Thần Thú</span>
+            <strong id="scWolfMeta" class="save-summary-val">Ấu Lang · 0%</strong>
+          </div>
+          <div class="save-summary-row">
+            <span class="save-summary-label">Bộ tộc &amp; Làng</span>
+            <strong id="scVillageMeta" class="save-summary-val">4 dân · 1 công trình</strong>
+          </div>
+          <div class="save-summary-row">
+            <span class="save-summary-label">Chiến tích</span>
+            <strong id="scWaveMeta" class="save-summary-val">Đợt 0 · Nhiệm vụ 1/10</strong>
+          </div>
+          <div class="save-summary-row">
+            <span class="save-summary-label">Lưu gần nhất</span>
+            <strong id="scSavedAtMeta" class="save-summary-val">Vừa xong</strong>
+          </div>
+        </div>
+
+        <div class="difficulty-picker" role="group" aria-label="Chọn độ khó cho đảo mới">
+          <span class="difficulty-picker-label">Độ khó đảo mới</span>
+          <div class="difficulty-toggle-row">
+            <button id="btnDiffNormal" class="diff-toggle-btn is-active" type="button" data-new-difficulty="normal" aria-pressed="true">
+              🌿 Chuẩn
+            </button>
+            <button id="btnDiffNightmare" class="diff-toggle-btn is-nightmare" type="button" data-new-difficulty="nightmare" aria-pressed="false">
+              🔥 Ác Mộng <small>(+35% Quái · +25% 💎)</small>
+            </button>
+          </div>
+        </div>
+
+        <div id="saveChoiceActions" class="modal-ancient-actions">
+          <button id="btnChoiceContinue" class="mythic-btn btn-gold modal-btn-primary" type="button">
+            Tiếp tục hành trình
+          </button>
+          <button id="btnChoiceNewGame" class="mythic-btn modal-btn-secondary" type="button">
+            Bắt đầu đảo mới
+          </button>
+        </div>
+
+        <div id="saveChoiceNewConfirm" class="modal-inline-confirm hidden" role="region" aria-label="Xác nhận tạo đảo mới">
+          <p class="modal-warning-text">Bản lưu hiện tại sẽ bị xóa vĩnh viễn để bắt đầu lại hòn đảo mới. Bạn chắc chắn chứ?</p>
+          <div class="modal-confirm-row">
+            <button id="btnChoiceCancelNew" class="mythic-btn modal-btn-secondary" type="button">Quay lại</button>
+            <button id="btnChoiceConfirmNew" class="mythic-btn modal-btn-danger" type="button">Xóa &amp; Chơi mới</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== HỘP XÁC NHẬN CHƠI LẠI TỪ ĐẦU (RESET TRỰC TIẾP) ==================== -->
+    <div id="resetConfirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="resetConfirmTitle">
+      <div class="reset-confirm-card">
+        <h2 id="resetConfirmTitle" class="modal-ancient-title">Xác nhận chơi lại từ đầu</h2>
+        <p class="modal-warning-text">
+          Toàn bộ công trình, dân làng, trang bị và quá trình trưởng thành của Thần Thú sẽ bị xóa sạch để khởi tạo lại đảo ngay lập tức.
+        </p>
+        <div class="difficulty-picker" role="group" aria-label="Chọn độ khó khi chơi lại">
+          <span class="difficulty-picker-label">Chọn chế độ cho đảo mới</span>
+          <div class="difficulty-toggle-row">
+            <button class="diff-toggle-btn is-active" type="button" data-new-difficulty="normal" aria-pressed="true">
+              🌿 Chuẩn
+            </button>
+            <button class="diff-toggle-btn is-nightmare" type="button" data-new-difficulty="nightmare" aria-pressed="false">
+              🔥 Ác Mộng <small>(+35% Quái · +25% 💎)</small>
+            </button>
+          </div>
+        </div>
+        <div class="modal-confirm-row">
+          <button id="btnCancelResetModal" class="mythic-btn modal-btn-secondary" type="button">Hủy</button>
+          <button id="btnConfirmResetModal" class="mythic-btn modal-btn-danger" type="button">Xóa &amp; Chơi lại</button>
+        </div>
+      </div>
+    </div>
+    <!-- ==================== CHỌN NGẪU NHIÊN 1 TRONG 3 CỔ NGỮ CHIẾN ĐẤU ==================== -->
+    <div id="blessingDraftModal" class="modal-backdrop blessing-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="blessingDraftTitle">
+      <div class="blessing-draft-card">
+        <div class="blessing-draft-head">
+          <span class="blessing-draft-badge">✦ CỔ NGỮ CHIẾN ĐẤU NGẪU NHIÊN</span>
+          <h2 id="blessingDraftTitle" class="blessing-draft-title">Chọn 1 trong 3 Hiệu Ứng Thần Lực</h2>
+          <p id="blessingDraftSub" class="blessing-draft-sub">Hiệu ứng cộng dồn vĩnh viễn cho Sói Thần trên toàn đảo (trò chơi tạm dừng an toàn).</p>
+        </div>
+        <div id="blessingCardsGrid" class="blessing-cards-grid" role="group" aria-label="Danh sách 3 Cổ Ngữ ngẫu nhiên"></div>
+        <div class="blessing-draft-footer">
+          <button id="btnRerollBlessings" class="mythic-btn btn-cyan blessing-footer-btn" type="button" title="Đổi ngẫu nhiên 3 Cổ Ngữ mới tốn 12 Kim Cương">
+            🎲 Đổi 3 thẻ <small>12💎</small>
+          </button>
+          <button id="btnCloseBlessingDraft" class="mythic-btn modal-btn-secondary blessing-footer-btn hidden" type="button" title="Đóng bảng rút (chỉ khả dụng khi mở thủ công)">
+            Để sau
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== PHÁN QUYẾT NHÂN QUẢ (ĐỐI THOẠI 2 PHÍA DÂN ↔ SÓI) ==================== -->
+    <div id="mirrorDecreeModal" class="modal-backdrop mirror-decree-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mirrorDecreeTitle">
+      <div id="mirrorDecreeCard" class="mirror-decree-card">
+        <div class="mirror-decree-head">
+          <div class="mirror-decree-meta">
+            <span id="mirrorDecreeKicker" class="mirror-decree-kicker">PHÁN QUYẾT NHÂN QUẢ</span>
+            <span id="mirrorDecreeArcTag" class="mirror-decree-arc-tag hidden"></span>
+            <span id="mirrorDecreeWave" class="mirror-decree-wave">Đợt 0 · Trò chơi tạm dừng an toàn</span>
+          </div>
+        </div>
+        <h2 id="mirrorDecreeTitle" class="mirror-decree-title">Tiếng nói từ Đảo Thần Thoại</h2>
+        <div id="mirrorDecreeVitals" class="mirror-decree-vitals" aria-label="Tình hình hiện tại của Đảo Thần Thoại"></div>
+
+        <div class="mirror-voices-grid">
+          <section class="mirror-voice-panel is-villager" aria-label="Tiếng nói Dân Làng">
+            <div class="mirror-voice-head">
+              <span class="mirror-voice-role">👥 DÂN LÀNG THỈNH CẦU</span>
+            </div>
+            <p id="mirrorVillagerVoice" class="mirror-voice-text">...</p>
+          </section>
+          <section class="mirror-voice-panel is-wolf" aria-label="Phản ứng Sói Thần">
+            <div class="mirror-voice-head">
+              <span class="mirror-voice-role">🐺 SÓI THẦN PHẢN ỨNG</span>
+            </div>
+            <p id="mirrorWolfVoice" class="mirror-voice-text">...</p>
+          </section>
+        </div>
+
+        <div id="mirrorDecreeChoices" class="mirror-choices-grid" role="group" aria-label="3 hướng Phán Quyết của Thần"></div>
+      </div>
+    </div>
+
+    <!-- ==================== RẼ NHÁNH THIÊN PHÚ KỸ NĂNG (LV.5 / LV.7 / LV.10) ==================== -->
+    <div id="talentBranchModal" class="modal-backdrop talent-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="talentBranchTitle">
+      <div class="talent-modal-card">
+        <div class="talent-modal-head">
+          <span id="talentBranchKicker" class="mirror-decree-kicker">✦ THỨC TỈNH THIÊN PHÚ</span>
+          <h2 id="talentBranchTitle" class="mirror-decree-title">Rẽ Nhánh Thiên Phú Kỹ Năng</h2>
+          <p id="talentBranchSub" class="talent-modal-sub">Chọn 1 trong 2 nhánh tiến hóa vĩnh viễn cho Sói Thần (trò chơi tạm dừng an toàn).</p>
+        </div>
+        <div id="talentBranchesGrid" class="talent-branches-grid" role="group" aria-label="2 nhánh Thiên Phú nâng cấp kỹ năng"></div>
+      </div>
+    </div>
+
+    <!-- ==================== HÀNH TRÌNH 3 HÒN ĐẢO (CHỌN ĐẢO & LUẬT MÔI TRƯỜNG) ==================== -->
+    <div id="islandCampaignModal" class="modal-backdrop island-campaign-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="islandCampaignTitle">
+      <div class="island-campaign-card">
+        <div class="island-campaign-head">
+          <div>
+            <span class="mirror-decree-kicker">HÀNH TRÌNH 3 HÒN ĐẢO</span>
+            <h2 id="islandCampaignTitle" class="mirror-decree-title">Chọn Vùng Biển Chinh Phục</h2>
+          </div>
+          <button id="btnCloseIslandCampaign" class="icon-close-btn" type="button" aria-label="Đóng bảng chọn đảo">×</button>
+        </div>
+        <p class="island-campaign-sub">Mỗi hòn đảo có luật môi trường, nhịp quái và hệ số phần thưởng riêng. Chuyển đảo sẽ khởi tạo hành trình mới trên hòn đảo đã chọn.</p>
+        <div id="islandCampaignGrid" class="island-campaign-grid" role="group" aria-label="Danh sách 3 Hòn Đảo"></div>
+      </div>
+    </div>
+
+    <!-- ==================== THẤT THỦ ĐỀN THỜ (PHỤC HỒI / CHƠI LẠI) ==================== -->
+    <div id="altarDefeatModal" class="modal-backdrop altar-defeat-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="altarDefeatTitle">
+      <div class="altar-defeat-card">
+        <span class="altar-defeat-badge">⛩ ĐỀN THỜ THẤT THỦ</span>
+        <h2 id="altarDefeatTitle" class="modal-ancient-title altar-defeat-title">Đền Thờ Trung Tâm Đã Sụp Đổ!</h2>
+        <p id="altarDefeatSummary" class="modal-warning-text">
+          Hải Quái đã phá hủy Đền Thờ của bộ tộc. Bạn có thể dùng Thần Lực để tái thiết Đền Thờ và tiếp tục hành trình, hoặc khởi tạo lại đảo mới.
+        </p>
+        <div class="modal-ancient-actions">
+          <button id="btnRebuildAltar" class="mythic-btn btn-gold modal-btn-primary" type="button">
+            ✨ Tái Thiết Đền (-20💎 &amp; 40% Gỗ/Đá · Hồi 65% HP)
+          </button>
+          <button id="btnDefeatReset" class="mythic-btn modal-btn-danger" type="button">
+            🔄 Chơi lại từ đầu
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== KHÓA CỐ ĐỊNH XOAY NGANG TRÊN IPHONE / ĐIỆN THOẠI ==================== -->
+    <div id="portraitLockOverlay" class="portrait-lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="portraitLockTitle">
+      <div class="portrait-lock-card">
+        <div class="portrait-lock-anim" aria-hidden="true">
+          <svg class="rotate-phone-svg" viewBox="0 0 120 120" width="108" height="108" fill="none">
+            <circle cx="60" cy="60" r="50" stroke="rgba(240, 202, 107, 0.24)" stroke-width="1.5" stroke-dasharray="4 4" />
+            <path class="rotate-arc" d="M 88 30 A 40 40 0 0 1 94 74" stroke="#7cf5ff" stroke-width="2.6" stroke-linecap="round" />
+            <path class="rotate-arc" d="M 98 67 L 94 76 L 85 71" stroke="#7cf5ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <g class="rotate-phone-body">
+              <rect x="38" y="22" width="44" height="76" rx="9" fill="#12212c" stroke="#f0ca6b" stroke-width="2.8" />
+              <rect x="43" y="30" width="34" height="58" rx="4" fill="#183344" stroke="rgba(124, 245, 255, 0.35)" stroke-width="1" />
+              <rect x="52" y="25" width="16" height="3" rx="1.5" fill="#f0ca6b" opacity="0.85" />
+              <circle cx="60" cy="93" r="2.2" fill="#f0ca6b" opacity="0.7" />
+              <circle cx="60" cy="59" r="9" fill="rgba(124, 245, 255, 0.2)" stroke="#7cf5ff" stroke-width="1.6" />
+              <path d="M 55 61 L 60 53 L 65 61 Z" fill="#ffe27a" />
+            </g>
+          </svg>
+        </div>
+        <span class="portrait-lock-badge">CHẾ ĐỘ MÀN HÌNH NGANG</span>
+        <h2 id="portraitLockTitle" class="portrait-lock-title">Xoay ngang điện thoại để chơi</h2>
+        <p class="portrait-lock-desc">
+          Đảo Thần Thoại khóa cố định ở màn hình ngang để hiển thị trọn hòn đảo và điều khiển mượt nhất. Trò chơi đã tự động tạm dừng an toàn.
+        </p>
+        <p class="portrait-lock-tip">
+          Mẹo: Nếu màn hình không tự xoay, hãy mở <strong>Trung tâm điều khiển / Thanh cài đặt nhanh</strong> và tắt <strong>Khóa hướng dọc</strong>.
+        </p>
+        <button id="btnTryLockLandscape" class="mythic-btn btn-gold portrait-lock-btn" type="button">
+          🔄 Xoay ngang &amp; Khóa màn hình
+        </button>
+        <p id="portraitLockStatus" class="portrait-lock-status" aria-live="polite"></p>
+      </div>
+    </div>
+  </main>
+
+  <script src="libs/proton.min.js"></script>
+  <script src="libs/pathfinding-browser.min.js"></script>
+  <script src="js/proton_lightning.js?v=20261210d"></script>
+  <script src="js/orientation_lock.js?v=20261210d"></script>
+  <script src="js/blessings.js?v=20261215b"></script>
+  <script type="module">
+    import { zzfx, ZZFX } from "./libs/ZzFX.js";
+    ZZFX.volume = 0.28;
+    window.zzfx = zzfx;
+    window.ZZFX = ZZFX;
+  </script>
+  <script src="js/assets.js?v=9"></script>
+  <script src="js/village.js?v=21"></script>
+  <script src="js/tools.js?v=20261210d"></script>
+  <script src="js/entities.js?v=16"></script>
+  <script src="js/equipment.js?v=20261216b"></script>
+  <script src="js/combat.js?v=23"></script>
+  <script src="js/snow_wolf_animator.js?v=6"></script>
+  <script src="js/causal_decree.js?v=5"></script>
+  <script src="js/creature.js?v=29"></script>
+  <script src="js/main.js?v=40"></script>
+  <script>
+    if (
+      "serviceWorker" in navigator &&
+      (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")
+    ) {
+      window.addEventListener("load", function () {
+        try {
+          navigator.serviceWorker.register("./sw.js").catch(function () {});
+        } catch (_err) {}
+      });
+    }
+  </script>
+</body>
+</html>

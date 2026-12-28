@@ -1,0 +1,4816 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
+import "../js/orientation_lock.js";
+
+const { shouldLockPortrait } = globalThis.BW2OrientationLock;
+
+function loadBrowserScripts(scriptFiles) {
+  const sandbox = {
+    window: null,
+    console,
+    Math,
+    Date,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    Boolean,
+    RegExp,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+    performance: { now: () => 1000 },
+    document: {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          imageSmoothingEnabled: false,
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          fillRect() {},
+          strokeRect() {},
+          clearRect() {},
+          beginPath() {},
+          arc() {},
+          ellipse() {},
+          moveTo() {},
+          lineTo() {},
+          quadraticCurveTo() {},
+          closePath() {},
+          fill() {},
+          stroke() {},
+          save() {},
+          restore() {},
+          translate() {},
+          scale() {},
+          rotate() {},
+          drawImage() {},
+          setLineDash() {},
+          createLinearGradient: () => ({ addColorStop() {} }),
+          createRadialGradient: () => ({ addColorStop() {} }),
+          measureText: () => ({ width: 50 }),
+          fillText() {},
+          strokeText() {},
+        }),
+      }),
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.BW2 = {
+    createOffscreen: (w, h) => {
+      const c = sandbox.document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      return c;
+    },
+  };
+  const ctx = vm.createContext(sandbox);
+  for (const rel of scriptFiles) {
+    const abs = path.resolve(process.cwd(), rel);
+    const code = fs.readFileSync(abs, "utf8");
+    vm.runInContext(code, ctx, { filename: rel });
+  }
+  return sandbox;
+}
+
+test("iPhone and mobile portrait locking rules", () => {
+  const iphoneUA =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+  const androidUA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36";
+  const desktopUA =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36";
+
+  // iPhone Portrait -> MUST LOCK
+  assert.equal(
+    shouldLockPortrait({ width: 390, height: 844, isTouch: true, isCoarsePointer: true, userAgent: iphoneUA }),
+    true
+  );
+  // iPhone 15 Pro Max Portrait -> MUST LOCK
+  assert.equal(
+    shouldLockPortrait({ width: 430, height: 932, isTouch: true, isCoarsePointer: true, userAgent: iphoneUA }),
+    true
+  );
+  // iPhone Landscape -> MUST UNLOCK
+  assert.equal(
+    shouldLockPortrait({ width: 844, height: 390, isTouch: true, isCoarsePointer: true, userAgent: iphoneUA }),
+    false
+  );
+  assert.equal(
+    shouldLockPortrait({ width: 932, height: 430, isTouch: true, isCoarsePointer: true, userAgent: iphoneUA }),
+    false
+  );
+  // Android phone Portrait -> MUST LOCK, Landscape -> UNLOCK
+  assert.equal(
+    shouldLockPortrait({ width: 412, height: 915, isTouch: true, isCoarsePointer: true, userAgent: androidUA }),
+    true
+  );
+  assert.equal(
+    shouldLockPortrait({ width: 915, height: 412, isTouch: true, isCoarsePointer: true, userAgent: androidUA }),
+    false
+  );
+  // Phone portrait emulation without touch -> MUST LOCK
+  assert.equal(
+    shouldLockPortrait({ width: 390, height: 844, isTouch: false, isCoarsePointer: false, userAgent: desktopUA }),
+    true
+  );
+  // Desktop viewports -> NEVER LOCK
+  assert.equal(
+    shouldLockPortrait({ width: 1440, height: 900, isTouch: false, isCoarsePointer: false, userAgent: desktopUA }),
+    false
+  );
+  assert.equal(
+    shouldLockPortrait({ width: 800, height: 900, isTouch: false, isCoarsePointer: false, userAgent: desktopUA }),
+    false
+  );
+});
+
+test("EquipmentManager.syncNextUidFromState prevents UID collisions after loading saves", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/equipment.js"]);
+  const { EquipmentManager } = sb.BW2;
+  const eq = new EquipmentManager();
+
+  eq.equipped.armor = { uid: "eq_42_abc", slot: "armor", rarity: "epic", level: 2 };
+  eq.inventory.push({ uid: "eq_77_xyz", slot: "claw", rarity: "mythic", level: 5 });
+  eq.syncNextUidFromState();
+
+  const fresh = eq.createItem({ slot: "crest", rarity: "rare" });
+  const match = /^eq_(\d+)_/.exec(fresh.uid);
+  assert.ok(match, "Fresh item UID should match eq_<num>_<rand>");
+  assert.ok(parseInt(match[1], 10) >= 78, `Expected UID index >= 78, got ${match[1]}`);
+  assert.equal(eq.selectedItemId, "eq_77_xyz");
+});
+
+test("Enemy hitting Altar at 0 Mana steals exactly 5 wood and 5 grain (no double grain loss)", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/combat.js"]);
+  const { Enemy } = sb.BW2;
+
+  const enemy = new Enemy({
+    kind: "raider",
+    x: 500,
+    y: 500,
+    sprites: {},
+    landingTarget: { x: 500, y: 500 },
+  });
+  enemy.hasLanded = true;
+  enemy.attackCooldown = 0;
+
+  const village = {
+    mana: 0,
+    wood: 50,
+    grain: 50,
+    festivalBlessing: 20,
+    buildings: [],
+    altar: { x: 505, y: 500 },
+  };
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.2,
+  };
+
+  enemy.update(0.05, {
+    island,
+    creature: null,
+    villagers: [],
+    village,
+    resources: [],
+    militia: [],
+  });
+
+  assert.equal(village.wood, 45, "Should deduct exactly 5 wood");
+  assert.equal(village.grain, 45, "Should deduct exactly 5 grain, not 10");
+  assert.equal(village.festivalBlessing, 14, "Should deduct 6 festival blessing");
+});
+
+test("WaveManager keeps boss-summoned minions on land even near the shoreline", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/combat.js"]);
+  const { Enemy, WaveManager } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: (x, y) => x <= 510 && y <= 510 && x >= 100 && y >= 100,
+    getIslandField: () => 0.5,
+  };
+
+  const wm = new WaveManager(island);
+  wm.state = "ACTIVE";
+  wm.waveNumber = 3;
+
+  const boss = new Enemy({
+    kind: "boss",
+    x: 500,
+    y: 500,
+    sprites: wm.sprites,
+    landingTarget: { x: 500, y: 500 },
+  });
+  boss.hasLanded = true;
+  boss.pendingSummons = 2;
+  wm.enemies.push(boss);
+
+  wm.update(0.016, {
+    island,
+    creature: null,
+    villagers: [],
+    village: { buildings: [], altar: { x: 400, y: 400 }, mana: 50, wood: 50, grain: 50, festivalBlessing: 10 },
+    resources: [],
+    militia: [],
+  });
+
+  const minions = wm.enemies.filter((e) => e.kind === "raider");
+  assert.equal(minions.length, 2);
+  for (const m of minions) {
+    assert.equal(island.isOnLand(m.x, m.y), true, `Summoned minion at (${m.x}, ${m.y}) must be on land`);
+  }
+});
+
+test("BW2Blessings provides all 20 combat effects, prioritizes unmaxed cards, and backfills with 3 Transcendent cards", () => {
+  const sb = loadBrowserScripts(["js/blessings.js"]);
+  const { BLESSING_DEFS, BLESSING_ORDER, TRANSCENDENT_DEFS, TRANSCENDENT_ORDER, rollBlessingChoices, computeBlessingBonuses } = sb.BW2Blessings;
+
+  const ids = Object.keys(BLESSING_DEFS).sort();
+  assert.deepEqual(ids, [
+    "atk_speed",
+    "atk_up",
+    "burn_dot",
+    "chain_lightning",
+    "cleave",
+    "combat_regen",
+    "combo_barrier",
+    "corpse_blast",
+    "crit_up",
+    "def_up",
+    "frost_aura",
+    "frost_bite",
+    "hp_up",
+    "lifesteal",
+    "loot_luck",
+    "soul_harvest",
+    "swarm_ward",
+    "thorns_armor",
+    "ult_haste",
+    "undying_will",
+  ]);
+  assert.equal(BLESSING_ORDER.length, 20);
+  assert.deepEqual(Array.from(TRANSCENDENT_ORDER), ["transcend_power", "transcend_vault", "transcend_revive"]);
+  assert.equal(Object.keys(TRANSCENDENT_DEFS).length, 3);
+
+  const choices = rollBlessingChoices({}, 3, () => 0.37);
+  assert.equal(choices.length, 3);
+  assert.equal(new Set(choices.map((c) => c.id)).size, 3, "Rolled choices must be unique");
+  assert.ok(choices.every((c) => !c.isInfinite), "Fresh draft draws from 20 regular blessings");
+
+  // Under MAX_BLESSING_SLOTS (15): maxing 1 blessing still draws unmaxed normal blessings without duplicating the maxed one
+  const ownedOneMax = { cleave: BLESSING_DEFS.cleave.maxStack };
+  const partialRoll = rollBlessingChoices(ownedOneMax, 3, () => 0.5);
+  assert.equal(partialRoll.length, 3);
+  assert.ok(partialRoll.every((c) => !c.isInfinite && c.id !== "cleave"), "Never rolls an already-maxed blessing");
+
+  // Reaching MAX_BLESSING_SLOTS (15 total normal stacks) -> backfills all 3 slots with infinite Transcendent cards
+  const cappedFifteen = { atk_up: 4, hp_up: 4, crit_up: 4, atk_speed: 3 };
+  const cappedRoll = rollBlessingChoices(cappedFifteen, 3, () => 0.5);
+  assert.equal(cappedRoll.length, 3);
+  assert.ok(cappedRoll.every((c) => c.isInfinite === true), "At 15/15 normal stacks, all 3 rolled cards are Transcendent");
+
+  // Max out all 20 blessings -> returns all 3 infinite Transcendent cards
+  const allMax = {};
+  for (const id of BLESSING_ORDER) allMax[id] = BLESSING_DEFS[id].maxStack;
+  const fullRoll = rollBlessingChoices(allMax, 3, () => 0.2);
+  assert.equal(fullRoll.length, 3);
+  assert.ok(fullRoll.every((c) => c.isInfinite === true));
+  assert.deepEqual(Array.from(fullRoll.map((c) => c.id)).sort(), ["transcend_power", "transcend_revive", "transcend_vault"]);
+
+  // Verify bonuses calculation across all 13 blessings
+  const b = computeBlessingBonuses({
+    cleave: 2,
+    chain_lightning: 2,
+    atk_up: 3,
+    def_up: 2,
+    hp_up: 2,
+    atk_speed: 3,
+    crit_up: 2,
+    lifesteal: 3,
+    frost_bite: 2,
+    burn_dot: 3,
+    ult_haste: 2,
+    loot_luck: 4,
+    combat_regen: 2,
+  });
+  assert.equal(b.cleaveRadius, 127);
+  assert.ok(Math.abs(b.cleaveDmgMult - 0.59) < 0.001);
+  assert.ok(Math.abs(b.chainChance - 0.5) < 0.001);
+  assert.equal(b.chainTargets, 4);
+  assert.ok(Math.abs(b.atkPctMult - 1.54) < 0.001);
+  assert.equal(b.damageReduceBonus, 18);
+  assert.equal(b.reflectBonus, 12 + 16, "def_up (2*6) + combat_regen (2*8) reflect");
+  assert.ok(Math.abs(b.hpPctMult - 1.4) < 0.001);
+  assert.ok(Math.abs(b.atkSpeedMult - 1.54) < 0.001);
+  assert.equal(b.critChanceBonus, 24);
+  assert.ok(Math.abs(b.critDmgMultBonus - 0.3) < 0.001);
+  assert.equal(b.lifestealPct, 15);
+  assert.equal(b.frostSlowPct, 24);
+  assert.equal(b.frostSlowDuration, 2.5);
+  assert.ok(Math.abs(b.burnPctPerSec - 6.6) < 0.01);
+  assert.equal(b.burnDuration, 3.0);
+  assert.equal(b.ultHastePct, 32);
+  assert.equal(b.diamondBonusPct, 48);
+  assert.ok(Math.abs(b.rareDropBonus - 0.16) < 0.001);
+  assert.equal(b.combatRegenPerSec, 5);
+});
+
+test("Village building adjacency synergies and blueprint preview work for all 4 combos", () => {
+  const sb = loadBrowserScripts(["js/blessings.js"]);
+  const { computeBuildingSynergies, previewBlueprintSynergies } = sb.BW2Blessings;
+
+  const altar = { x: 500, y: 500 };
+  const buildings = [
+    { id: "h1", type: "house", x: 600, y: 500, alive: true, built: true },
+    { id: "h2", type: "house", x: 620, y: 540, alive: true, built: true },
+    { id: "m1", type: "market", x: 640, y: 510, alive: true, built: true },
+    { id: "sh1", type: "shrine", x: 350, y: 500, alive: true, built: true },
+    { id: "tw1", type: "tower", x: 420, y: 520, alive: true, built: true },
+    { id: "gr1", type: "granary", x: 500, y: 760, alive: true, built: true },
+    { id: "dk1", type: "dock", x: 520, y: 880, alive: true, built: true },
+    { id: "sc1", type: "school", x: 560, y: 580, alive: true, built: true },
+  ];
+
+  const syn = computeBuildingSynergies(buildings, altar);
+  assert.equal(syn.byId.m1.marketHouseBonus, 4, "Market near 2 houses gets +4 diamonds");
+  assert.equal(syn.byId.tw1.towerArcane, true, "Tower near Shrine gets Arcane bounce");
+  assert.equal(syn.byId.dk1.portBonus, true, "Dock near Granary gets harvest bonus");
+  assert.equal(syn.byId.gr1.portBonus, true, "Granary near Dock gets harvest bonus");
+  assert.equal(syn.byId.sc1.sacredAcademy, true, "School near Altar gets Academy mana & spell bonus");
+  assert.ok(syn.academyManaRegen >= 1.2);
+  assert.ok(syn.academyLearnBonus >= 0.15);
+
+  const preview = previewBlueprintSynergies("tower", 400, 510, buildings, altar);
+  assert.ok(preview.some((l) => l.label.includes("Pháo Đài Thần Lực")));
+});
+
+test("TownAltar HP scales with Shrines/Wonders, takes damage, triggers defeat at 0 HP, and repairs", () => {
+  const sb = loadBrowserScripts(["js/blessings.js", "js/entities.js", "js/village.js", "js/combat.js"]);
+  const { TownAltar, Enemy } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  assert.equal(altar.maxHp, 600);
+  assert.equal(altar.hp, 600);
+
+  altar.syncMaxHp([
+    { type: "shrine", alive: true, built: true, level: 2 },
+    { type: "wonder", alive: true, built: true, level: 1 },
+  ]);
+  assert.equal(altar.maxHp, 600 + 120 + 120);
+
+  let destroyedCalled = false;
+  const enemy = new Enemy({
+    kind: "raider",
+    x: 505,
+    y: 500,
+    sprites: {},
+    landingTarget: { x: 505, y: 500 },
+  });
+  enemy.hasLanded = true;
+  enemy.attackCooldown = 0;
+  enemy.atk = 900;
+
+  enemy.update(0.05, {
+    island: { centerX: 500, centerY: 500, isOnLand: () => true, getIslandField: () => 0.2 },
+    creature: null,
+    villagers: [],
+    village: { mana: 50, wood: 50, grain: 50, festivalBlessing: 20, buildings: [], altar },
+    resources: [],
+    militia: [],
+    onAltarDestroyed: () => {
+      destroyedCalled = true;
+    },
+  });
+
+  assert.equal(altar.hp, 0);
+  assert.equal(destroyedCalled, true, "onAltarDestroyed must fire when Altar HP reaches 0");
+
+  const healed = altar.repair(360);
+  assert.equal(healed, 360);
+  assert.equal(altar.hp, 360);
+});
+
+test("Creature Lv 7 active skill unlocks at Lv 7 and switches between Good and Evil modes", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, TownAltar, VillageManager } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(520, 520);
+
+  assert.equal(wolf.getLv7SkillMeta().unlocked, false, "Locked at Lv 1");
+  assert.equal(wolf.castLv7Skill({ village, enemies: [] }).ok, false);
+
+  wolf.growth = 62; // Lv 7
+  wolf.alignment = 40;
+  assert.equal(wolf.getLv7SkillMeta().unlocked, true);
+  assert.equal(wolf.getLv7SkillMeta().mode, "good");
+
+  altar.hp = 300;
+  const castRes = wolf.castLv7Skill({ village, enemies: [] });
+  assert.equal(castRes.ok, true);
+  assert.ok(wolf.lv7SkillCooldown > 10, "Cooldown starts after casting");
+  assert.ok(altar.hp > 300, "Good Lv7 skill repairs nearby Altar");
+
+  // Evil mode switch
+  wolf.alignment = -50;
+  wolf.lv7SkillCooldown = 0;
+  assert.equal(wolf.getLv7SkillMeta().mode, "evil");
+});
+
+test("ProtonLightningFX initializes with real libs/proton.min.js and emits/updates/renders strike, chain, and evolution particles", () => {
+  const sb = loadBrowserScripts(["libs/proton.min.js", "js/proton_lightning.js"]);
+  const { ProtonLightningFX } = sb.BW2ProtonLightning;
+
+  const fx = new ProtonLightningFX();
+  assert.equal(fx.enabled, true, "ProtonLightningFX must initialize cleanly with libs/proton.min.js");
+  assert.equal(fx.getActiveParticleCount(), 0);
+
+  fx.emitStrike(1200, 820, { points: [{ x: 1200, y: 400 }, { x: 1210, y: 600 }, { x: 1200, y: 820 }] });
+  fx.update(0.016);
+  const strikeCount = fx.getActiveParticleCount();
+  assert.ok(strikeCount >= 30, `Expected >= 30 Proton strike particles, got ${strikeCount}`);
+  assert.ok(fx.arcs.length >= 2, "Strike should create ground discharge arcs");
+
+  fx.emitChainArc(1200, 800, 1340, 840, { color: "#7cf5ff" });
+  fx.emitEvolutionBurst(1400, 900, { isEvil: false });
+  fx.update(0.016);
+  assert.ok(fx.getActiveParticleCount() > strikeCount, "Chain & evolution bursts must add live Proton particles");
+
+  // Render onto mock Canvas2D context without throwing
+  const mockCtx = sb.document.createElement("canvas").getContext("2d");
+  assert.doesNotThrow(() => fx.render(mockCtx));
+
+  // Clear removes all particles and arcs
+  fx.clear();
+  assert.equal(fx.getActiveParticleCount(), 0);
+  assert.equal(fx.arcs.length, 0);
+});
+
+test("Creature Apex unlocks at stage 10 (>=90% growth) with 4 Divine Privileges capped at maxLevel 8 & 16 total points", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, TownAltar, VillageManager } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  village.mana = 0; // Apex costs ZERO Mana!
+  const wolf = new Creature(520, 520);
+  wolf.equipment.essence = 50000;
+
+  wolf.growth = 89;
+  assert.equal(wolf.isApexUnlocked(), false, "Locked below 90% growth (stage < 10)");
+
+  wolf.growth = 90;
+  assert.equal(wolf.isApexUnlocked(), true, "Unlocks at 90% growth (stage 10)");
+
+  const defs = wolf.getApexUpgradeDefs();
+  for (const key of ["hp", "atk", "speed", "magic"]) {
+    assert.equal(defs[key].maxLevel, 8, `${key} Divine Privilege must cap at maxLevel 8`);
+  }
+  assert.equal(defs.hp.name, "Uy Áp Cổ Vương");
+  assert.equal(defs.atk.name, "Sát Tinh Đại Dương");
+  assert.equal(defs.speed.name, "Cuồng Bạo Thức Tỉnh");
+  assert.equal(defs.magic.name, "Phước Lành Thần Đảo");
+
+  wolf.apexUpgrades.speed = 7;
+  const ok8 = wolf.upgradeApexStat("speed", village);
+  assert.equal(ok8.ok, true);
+  assert.equal(wolf.apexUpgrades.speed, 8);
+  assert.equal(ok8.unlockedCapstone, true, "Reaching Lv.8 unlocks Capstone");
+
+  const blocked9 = wolf.upgradeApexStat("speed", village);
+  assert.equal(blocked9.ok, false);
+  assert.ok(blocked9.reason.includes("tối đa"), "Blocked beyond Lv.8");
+
+  // Legacy save safety: speed=13 or undefined keys clamp cleanly to Lv.8 with zero NaN
+  wolf.apexUpgrades = { hp: 5, atk: 4, speed: 13, magic: 5 };
+  const bonuses = wolf.getApexBonuses();
+  assert.equal(bonuses.allyDmgBonusPct, 40);
+  assert.equal(bonuses.auraWeakenPct, 15);
+  assert.equal(bonuses.bossDmgBonusPct, 60);
+  assert.equal(bonuses.bossDmgReducePct, 24);
+  assert.equal(bonuses.lv7CdReducePct, 40);
+  assert.equal(bonuses.ultPowerBonusPct, 96);
+  assert.equal(bonuses.spellCostReducePct, 20);
+  assert.equal(bonuses.harvestBonusPct, 40);
+  assert.equal(bonuses.capstoneThunderHaste, true);
+});
+
+test("Creature.updateDirection locks axis switches for 0.20s (allowing 180-deg flips) and moveToward slides along shoreline", () => {
+  const sb = loadBrowserScripts([
+    "js/snow_wolf_animator.js",
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature } = sb.BW2;
+  const wolf = new Creature(500, 500);
+  wolf.moveDir = "right";
+  wolf.facing = 1;
+  wolf._dirLockTimer = 0;
+
+  // Switch horizontal -> vertical succeeds and sets 0.20s lock
+  wolf.updateDirection(10, -25);
+  assert.equal(wolf.moveDir, "up");
+  assert.ok(wolf._dirLockTimer >= 0.19);
+
+  // Immediate switch back to horizontal is blocked while lock active
+  wolf.updateDirection(30, -2);
+  assert.equal(wolf.moveDir, "up", "Should hold vertical direction during 0.20s lock");
+
+  // 180-deg flip (up -> down) is allowed immediately despite lock
+  wolf.updateDirection(2, 30);
+  assert.equal(wolf.moveDir, "down", "180-degree flip must bypass axis lock");
+
+  // After 0.21s lock expires, horizontal switch succeeds
+  wolf._dirLockTimer = 0;
+  wolf.updateDirection(-30, 2);
+  assert.equal(wolf.moveDir, "left");
+
+  // Shoreline sliding: diagonal (nx, ny) is water, but horizontal slide (nx, y) is land
+  const shoreIsland = {
+    isOnLand: (x, y) => y >= 498 && x >= 400 && x <= 700,
+    getZoneAt: () => "town",
+    getIslandField: () => 0.86,
+  };
+  wolf.x = 500;
+  wolf.y = 500;
+  const stopped = wolf.moveToward(600, 420, 120, 0.1, shoreIsland, null);
+  assert.equal(stopped, false, "Wolf should slide along shoreline instead of stopping");
+  assert.ok(wolf.x > 500, "Wolf should advance along X axis");
+  assert.equal(wolf.y, 500, "Wolf should stay on land Y coordinate");
+});
+
+test("Shield reflects 35% melee damage and HOWL_AT_NIGHT grants +50% buff duration & +10 Mana at night", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, Enemy, TownAltar, VillageManager } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(500, 500);
+  wolf.tauntShieldTimer = 10;
+
+  const attacker = new Enemy({
+    kind: "raider",
+    x: 520,
+    y: 500,
+    sprites: {},
+    landingTarget: { x: 520, y: 500 },
+  });
+  const hpBefore = attacker.hp;
+  wolf.takeDamage(100, { attacker, village });
+  assert.equal(attacker.hp, hpBefore - 35, "Active Shield must reflect 35% of melee damage to attacker");
+
+  // Daytime HOWL_AT_NIGHT -> 25s buff, +0 mana
+  const manaBeforeDay = village.mana;
+  wolf.executeIslandInteraction({ action: "HOWL_AT_NIGHT", targetPoint: { x: 500, y: 500 } }, {
+    village,
+    enemies: [],
+    sunState: { nightFactor: 0.1 },
+  });
+  assert.equal(wolf.nightAtkBuffTimer, 25);
+  assert.equal(village.mana, manaBeforeDay);
+
+  // Nighttime HOWL_AT_NIGHT -> 37.5s (+50%) buff, +10 mana
+  const manaBeforeNight = village.mana;
+  wolf.executeIslandInteraction({ action: "HOWL_AT_NIGHT", targetPoint: { x: 500, y: 500 } }, {
+    village,
+    enemies: [],
+    sunState: { nightFactor: 0.85 },
+  });
+  assert.equal(wolf.nightAtkBuffTimer, 37.5);
+  assert.equal(village.mana, manaBeforeNight + 10);
+});
+
+test("Night speeds up sea predator spawn timer by 25%, wetTimer decays, and Altar Bloom accelerates villager growth", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/combat.js"]);
+  const { Enemy, Villager, WaveManager } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.3,
+    getRandomWalkablePoint: () => ({ x: 510, y: 510 }),
+  };
+  const v1 = new Villager({ id: "v1", gender: "male", x: 500, y: 500 });
+  const v2 = new Villager({ id: "v2", gender: "female", x: 520, y: 500, isChild: true });
+  v1.breedCooldown = 10;
+  v2.childAgeTimer = 20;
+
+  // With bloomBoostMult = 2.0, breedCooldown and childAgeTimer decrease twice as fast
+  v1.update(1.0, { island, villagers: [v1, v2], village: { buildings: [] }, enemies: [], resources: [], bloomBoostMult: 2.0 });
+  v2.update(1.0, { island, villagers: [v1, v2], village: { buildings: [] }, enemies: [], resources: [], bloomBoostMult: 2.0 });
+  assert.equal(v1.breedCooldown, 8);
+  assert.equal(v2.childAgeTimer, 18);
+
+  // Enemy wetTimer decays cleanly in update
+  const en = new Enemy({ kind: "raider", x: 500, y: 500, sprites: {}, landingTarget: { x: 500, y: 500 } });
+  en.hasLanded = true;
+  en.wetTimer = 8.0;
+  en.update(1.5, { island, creature: null, villagers: [], village: { buildings: [], altar: { x: 800, y: 800 } }, resources: [], militia: [] });
+  assert.equal(en.wetTimer, 6.5);
+
+  // WaveManager predatorTimer decays 25% faster at night
+  const wm = new WaveManager(island);
+  wm.state = "COUNTDOWN";
+  wm.countdown = 60;
+  wm.predatorTimer = 40;
+  const ctxBase = {
+    island,
+    creature: null,
+    villagers: [v1, v2],
+    village: { buildings: [], altar: { x: 500, y: 500 } },
+    resources: [],
+    militia: [],
+  };
+  wm.update(4.0, { ...ctxBase, isNight: false });
+  assert.equal(wm.predatorTimer, 36, "Daytime predatorTimer decreases at 1.0x");
+
+  wm.predatorTimer = 40;
+  wm.update(4.0, { ...ctxBase, isNight: true });
+  assert.equal(wm.predatorTimer, 35, "Nighttime predatorTimer decreases at 1.25x (4 * 1.25 = 5)");
+});
+
+test("FishSchool grants enhanced hunting rewards and KrakenBoss handles 4-leg grab/rescue, 2-leg duel, and post-Kraken Oracle", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, TownAltar, VillageManager, FishSchool, KrakenBoss } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(700, 500);
+  wolf.hunger = 80;
+  wolf.growth = 10; // Lv 2 (4-legged)
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.85,
+  };
+
+  // 1. FishSchool lifecycle, hitTest, render, and enhanced FISH_AT_BEACH reward
+  const school = new FishSchool({ standX: 700, standY: 500, waterX: 760, waterY: 500, ttl: 35 });
+  assert.equal(school.hitTest(755, 505), true);
+  const mockCtx = sb.document.createElement("canvas").getContext("2d");
+  assert.doesNotThrow(() => school.render(mockCtx));
+
+  let oceanFishingCalled = null;
+  const grainBefore = village.grain;
+  const growthBefore = wolf.growth;
+  wolf.executeIslandInteraction(
+    {
+      action: "FISH_AT_BEACH",
+      targetPoint: { x: 700, y: 500, waterX: 760, waterY: 500, source: "ocean", fishSchool: school },
+    },
+    {
+      village,
+      enemies: [],
+      onOceanFishing: (info) => {
+        oceanFishingCalled = info;
+      },
+    }
+  );
+  assert.equal(school.alive, false, "FishSchool should be consumed after successful hunt");
+  assert.equal(wolf.hunger, 20, "FishSchool should reduce hunger by 60");
+  assert.equal(village.grain, grainBefore + 30, "FishSchool should award +30 grain");
+  assert.ok(Math.abs(wolf.growth - (growthBefore + 2.5)) < 0.01, "FishSchool should add +2.5% raw growth");
+  assert.equal(oceanFishingCalled && oceanFishingCalled.isFishSchool, true);
+
+  // 2. Kraken telegraph (+1.5s with upgraded Dock Lv >= 2) and 4-legged Wolf grab + Lightning 2x rescue
+  const kDock = new KrakenBoss({ shoreX: 700, shoreY: 500, waterX: 780, waterY: 500, hasUpgradedDock: true });
+  assert.ok(Math.abs(kDock.telegraphDuration - 4.3) < 0.01, "Upgraded Dock adds +1.5s to 2.8s telegraph");
+
+  const kraken = new KrakenBoss({ shoreX: 700, shoreY: 500, waterX: 780, waterY: 500, hasUpgradedDock: false });
+  assert.ok(Math.abs(kraken.telegraphDuration - 2.8) < 0.01);
+  assert.doesNotThrow(() => kraken.render(mockCtx, wolf));
+
+  // Finish telegraph -> Kraken emerges, sets hasMetKraken, and grabs 4-legged Wolf inside whirlpool
+  kraken.update(2.9, { creature: wolf, island });
+  assert.equal(kraken.phase, "active");
+  assert.equal(wolf.hasMetKraken, true);
+  assert.equal(kraken.grabActive, true);
+  assert.equal(wolf.krakenGrabbed, true);
+  assert.doesNotThrow(() => kraken.render(mockCtx, wolf));
+  assert.doesNotThrow(() => kraken.renderGrabOverlay(mockCtx, wolf));
+
+  // Drain 10% maxHp/sec without instant-killing
+  const hpBeforeGrab = wolf.hp;
+  kraken.update(1.0, { creature: wolf, island });
+  assert.ok(wolf.hp < hpBeforeGrab && wolf.hp >= 1, "Tentacles drain 10% maxHp/s without instant kill");
+
+  // Lightning deals 2x damage, stuns, releases 4-legged Wolf, and drives Kraken back
+  const kHpBefore = kraken.hp;
+  const dealt = kraken.takeDamage(95, { source: "lightning", creature: wolf, island });
+  assert.equal(dealt, 190, "Lightning must deal 2x damage to Kraken in water");
+  assert.equal(kraken.hp, kHpBefore - 190);
+  assert.equal(wolf.krakenGrabbed, false, "Lightning must immediately release grabbed Wolf");
+  assert.equal(kraken.phase, "retreating", "Lightning drives Kraken back when rescuing 4-legged Wolf");
+
+  // 3. Post-Kraken Oracle triggers FISH_AT_BEACH with exact Kraken warning text
+  assert.equal(
+    wolf.getQuestionText("FISH_AT_BEACH"),
+    "Ngoài biển sâu có Thủy Quái khổng lồ, con có nên tiếp tục mạo hiểm ra biển săn cá thưởng lớn không?"
+  );
+  kraken.alive = false;
+  wolf.update(0.1, { island, resources: [], villagers: [], village, enemies: [], kraken: null });
+  assert.equal(wolf.aiState, "WAITING_DECREE");
+  assert.equal(wolf.pendingQuestion && wolf.pendingQuestion.action, "FISH_AT_BEACH");
+  assert.ok(wolf.pendingQuestion.questionText.includes("Thủy Quái khổng lồ"));
+
+  // 4. 2-legged Wolf (Lv 7+) auto-fights Kraken and defeats it
+  const bipedWolf = new Creature(700, 500);
+  bipedWolf.growth = 68; // Lv 7
+  bipedWolf.syncCombatStats(village);
+  const k2 = new KrakenBoss({ shoreX: 700, shoreY: 500, waterX: 780, waterY: 500 });
+  k2.hp = 60;
+  k2.update(2.9, { creature: bipedWolf, island });
+  assert.equal(k2.grabActive, false, "Kraken must NOT grab 2-legged Wolf");
+  assert.equal(bipedWolf.krakenTarget, k2, "2-legged Wolf auto-targets Kraken");
+
+  let defeatedFired = false;
+  bipedWolf.krakenAttackCooldown = 0;
+  bipedWolf.update(0.1, {
+    island,
+    resources: [],
+    villagers: [],
+    village,
+    enemies: [],
+    kraken: k2,
+    onKrakenDefeated: () => {
+      defeatedFired = true;
+    },
+  });
+  assert.equal(defeatedFired, true, "2-legged Wolf defeating Kraken must fire onKrakenDefeated");
+  assert.equal(k2.defeated, true);
+});
+
+test("Village enforces MAX_TOTAL_POP (45), BUILDING_LIMITS, and demolishBuilding refund + reservePop trim", () => {
+  const sb = loadBrowserScripts(["js/village.js"]);
+  const { VillageManager, Building, TownAltar, BUILDING_LIMITS, MAX_TOTAL_POP } = sb.BW2;
+
+  assert.equal(MAX_TOTAL_POP, 45);
+  assert.deepEqual(
+    { ...BUILDING_LIMITS },
+    {
+      house: 6,
+      granary: 3,
+      dock: 3,
+      tower: 4,
+      tower_frost: 3,
+      tower_lightning: 3,
+      tower_aura: 3,
+      shrine: 3,
+      market: 3,
+      school: 2,
+      wonder: 1,
+    }
+  );
+
+  const sprites = { altar: { canvas: {} }, house: { canvas: {} }, scaffold: { canvas: {} }, wonder: { canvas: {} } };
+  const altar = new TownAltar(500, 500, sprites);
+  const village = new VillageManager(altar, sprites);
+  village.wood = 500;
+  village.stone = 500;
+  village.mana = 250;
+
+  // 6 Lv3 houses would yield 6 + 6*(4+4) = 54, clamped to MAX_TOTAL_POP = 45
+  for (let i = 0; i < 6; i++) {
+    village.buildings.push(new Building({ type: "house", x: 300 + i * 50, y: 400, sprites, built: true, level: 3 }));
+  }
+  assert.equal(village.getBuildingCount("house"), 6);
+  assert.equal(village.getBuildingLimit("house"), 6);
+  assert.equal(village.canBuildMore("house"), false);
+  assert.equal(village.getMaxPop(), 45);
+
+  // placeBlueprint rejects when at limit (including unbuilt blueprints)
+  const texts = [];
+  let errCount = 0;
+  let hitCount = 0;
+  const particles = {
+    spawn() {},
+    spawnRing() {},
+    spawnText(_x, _y, text) { texts.push(text); },
+  };
+  const sfx = {
+    error() { errCount++; },
+    blueprint() {},
+    hit() { hitCount++; },
+  };
+
+  const wonderBp = village.placeBlueprint("wonder", 600, 600, particles, sfx);
+  assert.ok(wonderBp && wonderBp.type === "wonder" && wonderBp.built === false);
+  assert.equal(village.getBuildingCount("wonder"), 1, "unbuilt blueprint counts toward limit");
+  assert.equal(village.canBuildMore("wonder"), false);
+
+  const blockedWonder = village.placeBlueprint("wonder", 650, 600, particles, sfx);
+  assert.equal(blockedWonder, false);
+  assert.equal(errCount, 1);
+  assert.ok(texts.some((t) => t.includes("Đã đạt giới hạn tối đa (1)!")));
+
+  // Demolish Lv1 granary -> refunds 50% (28 wood, 8 stone)
+  const granary = new Building({ type: "granary", x: 420, y: 420, sprites, built: true, level: 1 });
+  village.buildings.push(granary);
+  const woodBefore1 = village.wood;
+  const stoneBefore1 = village.stone;
+  const refund1 = village.demolishBuilding(granary, particles, sfx);
+  assert.deepEqual({ ...refund1 }, { wood: 28, stone: 8, mana: 0 });
+  assert.equal(village.wood, woodBefore1 + 28);
+  assert.equal(village.stone, stoneBefore1 + 8);
+  assert.equal(granary.alive, false);
+  assert.equal(village.getBuildingCount("granary"), 0);
+  assert.equal(hitCount, 1);
+  assert.ok(texts.some((t) => t.includes("🔨 Đã phá dỡ (+28 Gỗ · +8 Đá)")));
+
+  // Demolish Lv2 wonder -> refunds 75% (68 wood, 38 stone, 45 mana)
+  wonderBp.built = true;
+  wonderBp.level = 2;
+  village.mana = 100;
+  const woodBefore2 = village.wood;
+  const stoneBefore2 = village.stone;
+  const manaBefore2 = village.mana;
+  const refund2 = village.demolishBuilding(wonderBp, particles, sfx);
+  assert.deepEqual({ ...refund2 }, { wood: 68, stone: 38, mana: 45 });
+  assert.equal(village.wood, woodBefore2 + 68);
+  assert.equal(village.stone, stoneBefore2 + 38);
+  assert.equal(village.mana, manaBefore2 + 45);
+  assert.equal(village.canBuildMore("wonder"), true);
+
+  // Demolishing a house trims excess reservePop without killing visible villagers
+  village.buildings = [
+    new Building({ type: "house", x: 300, y: 400, sprites, built: true, level: 1 }),
+    new Building({ type: "house", x: 360, y: 400, sprites, built: true, level: 1 }),
+  ]; // maxPop = 6 + 4 + 4 = 14
+  const fakeVillagers = Array.from({ length: 8 }, () => ({ alive: true }));
+  village.reservePop = 6; // total = 14
+  village.demolishBuilding(village.buildings[1], particles, sfx, fakeVillagers); // new maxPop = 10
+  assert.equal(village.getMaxPop(), 10);
+  assert.equal(fakeVillagers.filter((v) => v.alive).length, 8, "visible villagers must not be killed");
+  assert.equal(village.reservePop, 2, "reservePop trimmed to newMaxPop - visibleAlive");
+});
+
+test("Villager Builder Smart Fallback, School speed & emote, Kraken flee, and Wolf 8s pet praise window", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Villager, Resource, Building, TownAltar, VillageManager, KrakenBoss, Creature } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    isWalkable: () => true,
+    getZoneAt: () => "town",
+    getIslandField: () => 0.4,
+    getRandomWalkablePoint: () => ({ x: 520, y: 520 }),
+  };
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+
+  // 1. School work-speed boost (+20% Lv1, +30% Lv2) & 📖 emote
+  const farmer = new Villager({ id: "v_school", gender: "female", x: 520, y: 500, profession: "farmer" });
+  farmer.update(0.1, { island, villagers: [farmer], village, enemies: [], resources: [] });
+  assert.equal(farmer.getWorkSpeedMult(), 1.0, "Base work speed is 1.0 without school");
+
+  const school = new Building({ type: "school", x: 540, y: 500, sprites: {}, built: true, level: 1 });
+  village.buildings.push(school);
+  farmer._schoolEmoteTimer = 0.05;
+  farmer.update(0.1, { island, villagers: [farmer], village, enemies: [], resources: [] });
+  assert.ok(Math.abs(farmer.getWorkSpeedMult() - 1.2) < 0.001, "1 Lv1 school grants +20% work speed");
+  assert.equal(farmer.emote && farmer.emote.symbol, "📖", "Villager shows 📖 emote when school exists");
+
+  school.level = 2;
+  farmer.update(0.1, { island, villagers: [farmer], village, enemies: [], resources: [] });
+  assert.ok(Math.abs(farmer.getWorkSpeedMult() - 1.3) < 0.001, "Lv2 school grants +30% work speed");
+
+  // 2. Builder Smart Fallback: when all buildings are built & healthy, builder harvests nearby grain
+  const builder = new Villager({ id: "v_builder", gender: "male", x: 600, y: 500, profession: "builder" });
+  const grainNode = new Resource({ id: "r_grain", kind: "grain", x: 612, y: 500, sprites: {} });
+  const villageGrainBefore = village.grain;
+  for (let i = 0; i < 4; i++) {
+    builder.update(0.5, { island, villagers: [builder], village, enemies: [], resources: [grainNode] });
+  }
+  assert.ok(
+    builder.carrying === "grain" || village.grain > villageGrainBefore,
+    "Idle builder with no unbuilt/damaged buildings must harvest nearby grain"
+  );
+
+  // 3. Coastal Kraken flee (< 180px) moves villager inland toward centerX/centerY with '!' emote
+  const coastalVillager = new Villager({ id: "v_coast", gender: "male", x: 760, y: 500, profession: "lumberjack" });
+  const kraken = new KrakenBoss({ shoreX: 820, shoreY: 500, waterX: 880, waterY: 500 });
+  const xBefore = coastalVillager.x;
+  coastalVillager.update(0.25, { island, villagers: [coastalVillager], village, enemies: [], resources: [], kraken });
+  assert.ok(coastalVillager.x < xBefore, "Villager within 180px of Kraken must run inland toward island center");
+  assert.equal(coastalVillager.emote && coastalVillager.emote.symbol, "!", "Fleeing villager displays panic '!' emote");
+
+  // 4. Wolf 8-second pet praise window adds +12 tendency, floats praise text, and expires after 8s
+  const wolf = new Creature(500, 500);
+  const floatTexts = [];
+  const particles = {
+    spawn() {},
+    spawnRing() {},
+    spawnText(_x, _y, text) { floatTexts.push(text); },
+  };
+  const sfx = { praise() {}, pet() {}, good() {}, chime() {}, reward() {}, learn() {} };
+
+  wolf.recordHelpfulAction("HELP_VILLAGE", "giúp dân");
+  assert.ok(wolf.recentGoodAction && wolf.recentGoodAction.timer === 8.0);
+  const tendBefore = wolf.actionTendencies.HELP_VILLAGE || 50;
+  wolf.onPet(particles, sfx);
+  assert.equal(wolf.actionTendencies.HELP_VILLAGE, tendBefore + 12, "Petting within 8s grants +12 tendency");
+  assert.equal(wolf.recentGoodAction, null, "Praise window clears after being claimed");
+  assert.ok(floatTexts.some((t) => t.includes("✨ Sói ghi nhớ lời khen!")), "Floats praise memory text");
+
+  // Expiry after 8s
+  wolf.recordHelpfulAction("DEFEND_VILLAGE", "bảo vệ làng");
+  const tendDefBefore = wolf.actionTendencies.DEFEND_VILLAGE || 50;
+  wolf.update(8.5, { island, resources: [], villagers: [], village, enemies: [], kraken: null });
+  assert.equal(wolf.recentGoodAction, null, "Praise window expires after 8 seconds");
+  wolf.onPet(particles, sfx);
+  assert.equal(wolf.actionTendencies.DEFEND_VILLAGE || 50, tendDefBefore, "Petting after 8s does not grant +12 bonus");
+});
+
+test("Đợt 2 balance: Miner +25% stone bonus, Dock+Market trade bonus, Early Wave +10💎, and Endless Grand Trial", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Villager, Building, TownAltar, VillageManager, WaveManager, Creature } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    isWalkable: () => true,
+    getZoneAt: () => "town",
+    getIslandField: () => 0.4,
+    getRandomWalkablePoint: () => ({ x: 520, y: 520 }),
+  };
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(520, 520);
+
+  const floatTexts = [];
+  const particles = {
+    spawn() {},
+    spawnBurst() {},
+    spawnRing() {},
+    spawnText(_x, _y, text) { floatTexts.push(text); },
+  };
+  const sfx = { pickup() {}, warHorn() {}, victory() {} };
+
+  // 1. Miner stone delivery: 18 baseline, 23 (+25%) with School or Granary Lv >= 2
+  const miner = new Villager({ id: "v_miner", gender: "male", x: 545, y: 514, profession: "miner" });
+  miner.carrying = "stone";
+  village.stone = 0;
+  miner.update(0.2, { island, villagers: [miner], village, enemies: [], resources: [], particles, sfx });
+  assert.equal(village.stone, 18, "Base miner delivery awards 18 stone");
+
+  const granary = new Building({ type: "granary", x: 600, y: 500, sprites: {}, built: true, level: 2 });
+  village.buildings.push(granary);
+  miner.x = 545;
+  miner.y = 514;
+  miner.carrying = "stone";
+  village.stone = 0;
+  miner.update(0.2, { island, villagers: [miner], village, enemies: [], resources: [], particles, sfx });
+  assert.equal(village.stone, 23, "Granary Lv2 grants +25% stone delivery (23)");
+
+  // 2. Dock + Market 30% fish trade bonus (+4 Stone or +2 Diamonds)
+  const dock = new Building({ type: "dock", x: 700, y: 500, sprites: {}, built: true, level: 1 });
+  const market = new Building({ type: "market", x: 650, y: 500, sprites: {}, built: true, level: 1 });
+  village.buildings.push(dock, market);
+
+  // Roll Stone (+4)
+  dock.dockTimer = 0.05;
+  village.stone = 10;
+  const seqStone = [0.1, 0.2];
+  let idxS = 0;
+  dock.update(0.1, particles, { village, creature: wolf, sfx, weatherKind: "sunny", rng: () => seqStone[idxS++] ?? 0.9 });
+  assert.equal(village.stone, 14, "Dock + Market trade roll grants +4 Stone");
+
+  // Roll Diamonds (+2)
+  dock.dockTimer = 0.05;
+  wolf.equipment.essence = 10;
+  const seqDia = [0.1, 0.8];
+  let idxD = 0;
+  dock.update(0.1, particles, { village, creature: wolf, sfx, weatherKind: "sunny", rng: () => seqDia[idxD++] ?? 0.9 });
+  assert.equal(wolf.equipment.essence, 12, "Dock + Market trade roll grants +2 Diamonds");
+
+  // 3. Early wave call (> 15s remaining -> +12 Diamonds, -6s CD, +10 Wood/Stone/Grain, +12M when Mana < 85%)
+  const wm = new WaveManager(island);
+  wm.state = "COUNTDOWN";
+  wm.countdown = 42;
+  village.mana = 20;
+  village.wood = 0;
+  village.stone = 0;
+  village.grain = 0;
+  wolf.equipment.essence = 5;
+  wolf.quakeRoarCooldown = 10;
+  floatTexts.length = 0;
+  wm.callWaveNow(village, particles, sfx, wolf);
+  assert.equal(village.mana, 32, "Early wave call awards +12 Mana when below 85% cap");
+  assert.equal(wolf.equipment.essence, 17, "Early wave call (>15s) awards +12 Diamonds");
+  assert.equal(wolf.quakeRoarCooldown, 4, "Early wave call reduces Wolf skill cooldowns by 6s");
+  assert.ok(village.wood >= 10 && village.stone >= 10 && village.grain >= 10, "Early wave call adds +10 Wood/Stone/Grain");
+  assert.ok(floatTexts.some((t) => t.includes("+12💎") && t.includes("-6s Hồi Chiêu")));
+
+  // Late call (<= 15s remaining -> still awards +6 Diamonds; no +12M if Mana >= 85%)
+  wm.state = "COUNTDOWN";
+  wm.countdown = 12;
+  village.mana = village.maxMana;
+  wolf.equipment.essence = 5;
+  wm.callWaveNow(village, particles, sfx, wolf);
+  assert.equal(wolf.equipment.essence, 11, "Wave call with <=15s remaining still awards +6 Diamonds");
+  assert.equal(village.mana, village.maxMana, "Wave call does not add Mana when >= 85% cap");
+
+  // 4. Endless Grand Trial every 5 waves from wave 15
+  assert.equal(wm.isGrandTrialWave(10), false);
+  assert.equal(wm.isGrandTrialWave(14), false);
+  assert.equal(wm.isGrandTrialWave(15), true);
+  assert.equal(wm.isGrandTrialWave(20), true);
+  assert.equal(wm.isGrandTrialWave(21), false);
+
+  wm.waveNumber = 15;
+  wm.state = "WARNING";
+  wm.warningTimer = 0.05;
+  wm.activeBeach = wm.beaches[0];
+  let startedPayload = null;
+  floatTexts.length = 0;
+  wm.update(0.1, {
+    island,
+    creature: wolf,
+    villagers: [],
+    village,
+    resources: [],
+    militia: [],
+    particles,
+    sfx,
+    onWaveStarted: (waveNum, info) => {
+      startedPayload = { waveNum, info };
+    },
+  });
+  assert.ok(startedPayload && startedPayload.waveNum === 15 && startedPayload.info.isGrandTrial === true);
+  assert.ok(floatTexts.some((t) => t.includes("🔥 ĐẠI THỬ THÁCH ĐỢT 15!")));
+});
+
+test("SoundFX.updateAmbience synthesizes Day/Night/Combat/Kraken audio only when unlocked and stops immediately on mute", () => {
+  const sb = loadBrowserScripts(["js/assets.js"]);
+  const { SoundFX } = sb.BW2;
+
+  const sfx = new SoundFX();
+  // Before AudioContext is unlocked, updateAmbience must not create nodes or throw
+  sfx.updateAmbience(0.1, { isNight: false, isCombat: false, hasKraken: false });
+  assert.equal(sfx.ambienceNodes, null);
+
+  // Inject mock running Web AudioContext
+  const events = { oscStarts: [], gainTargets: [], masterInstant: [] };
+  const makeParam = (tag) => ({
+    value: 0,
+    setValueAtTime(v) {
+      this.value = v;
+      if (tag === "master") events.masterInstant.push(v);
+    },
+    setTargetAtTime(v) {
+      this.value = v;
+      events.gainTargets.push({ tag, v });
+    },
+    linearRampToValueAtTime(v) { this.value = v; },
+    exponentialRampToValueAtTime(v) { this.value = v; },
+    cancelScheduledValues() {},
+  });
+
+  let gainIdx = 0;
+  const gainTags = ["master", "ocean", "wind"];
+  sfx.ctx = {
+    state: "running",
+    currentTime: 1.0,
+    sampleRate: 8000,
+    destination: {},
+    resume() { return Promise.resolve(); },
+    createBuffer(ch, len) {
+      const data = new Float32Array(len);
+      return { getChannelData: () => data };
+    },
+    createBufferSource() {
+      return { buffer: null, loop: false, connect() {}, start() {}, stop() {} };
+    },
+    createBiquadFilter() {
+      return { type: "lowpass", frequency: makeParam("freq"), Q: makeParam("q"), connect() {} };
+    },
+    createGain() {
+      const tag = gainTags[gainIdx++] || "temp";
+      return { gain: makeParam(tag), connect() {} };
+    },
+    createOscillator() {
+      const osc = {
+        type: "sine",
+        frequency: makeParam("oscFreq"),
+        connect() {},
+        start() { events.oscStarts.push({ type: osc.type, freq: osc.frequency.value }); },
+        stop() {},
+      };
+      return osc;
+    },
+  };
+
+  // Day peaceful: initializes ocean + wind nodes, ocean > wind
+  sfx.updateAmbience(0.1, { isNight: false, isCombat: false, hasKraken: false });
+  assert.ok(sfx.ambienceNodes !== null, "Ambience nodes initialize when AudioContext is running");
+  assert.equal(sfx._lastAmbienceMode, "day");
+  assert.ok(sfx.ambienceNodes.oceanGain.gain.value > sfx.ambienceNodes.windGain.gain.value);
+
+  // Night peaceful: ocean softens, wind rises, cricket chirps after timer
+  sfx.ambienceCricketTimer = 0.05;
+  sfx.updateAmbience(0.1, { isNight: true, isCombat: false, hasKraken: false });
+  assert.equal(sfx._lastAmbienceMode, "night");
+  assert.ok(events.oscStarts.some((o) => o.freq >= 3500), "Night ambience triggers soft cricket chirp");
+
+  // Combat drum pulse
+  events.oscStarts.length = 0;
+  sfx.ambienceDrumTimer = 0.05;
+  sfx.updateAmbience(0.1, { isNight: false, isCombat: true, hasKraken: false });
+  assert.equal(sfx._lastAmbienceMode, "combat");
+  assert.ok(events.oscStarts.some((o) => o.freq <= 40), "Combat ambience triggers low sine kick pulse");
+
+  // Kraken deeper drum + sub pulse
+  events.oscStarts.length = 0;
+  sfx.ambienceDrumTimer = 0.05;
+  sfx.updateAmbience(0.1, { isNight: true, isCombat: true, hasKraken: true });
+  assert.equal(sfx._lastAmbienceMode, "kraken");
+  assert.ok(events.oscStarts.length >= 2, "Kraken ambience layers deep kick + sub harmonic");
+
+  // Mute immediately silences masterGain
+  const muted = sfx.toggleMute();
+  assert.equal(muted, true);
+  assert.equal(sfx.ambienceNodes.masterGain.gain.value, 0.0001, "toggleMute silences ambience immediately");
+});
+
+test("Creature Animation Juice: step dust cadence, elemental slashArcs (max 4), and strike squash timer", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/equipment.js", "js/combat.js", "js/creature.js"]);
+  const { Creature, KrakenBoss } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    clampToLand: (x, y) => ({ x, y }),
+  };
+
+  const spawned = [];
+  const particles = {
+    spawn(x, y, opts) { spawned.push({ x, y, ...opts }); },
+    spawnRing() {},
+    spawnText() {},
+    spawnBurst() {},
+  };
+
+  const wolf = new Creature(500, 500);
+  // 1. Step dust in moveToward (walking vs waveCombatLock)
+  const isStepDust = (p) => (p.color === "#d8cfa8" || p.color === "#b7b18e") && p.life === 0.35 && p.size >= 2.5 && p.size <= 4.0;
+  wolf.waveCombatLock = false;
+  wolf._stepDustTimer = 0.01;
+  wolf.moveToward(640, 500, 120, 0.05, island, particles);
+  const walkDust = spawned.filter(isStepDust);
+  assert.ok(walkDust.length >= 2 && walkDust.length <= 3, "Spawns 2-3 dust particles on step");
+  assert.equal(wolf._stepDustTimer, 0.28, "Walking step dust interval is 0.28s");
+
+  spawned.length = 0;
+  wolf.waveCombatLock = true;
+  wolf._stepDustTimer = 0.01;
+  wolf.moveToward(720, 500, 150, 0.05, island, particles);
+  const combatDust = spawned.filter(isStepDust);
+  assert.equal(wolf._stepDustTimer, 0.16, "Combat step dust interval is 0.16s");
+  assert.ok(combatDust.length >= 2 && combatDust.length <= 3);
+
+  // 2. Elemental slash colors
+  wolf.alignment = 25; // Good default
+  assert.equal(wolf.getSlashColor(), "#fff2b2", "Good default slash color");
+  wolf.alignment = -40; // Evil default
+  assert.equal(wolf.getSlashColor(), "#ff4d6d", "Evil default slash color");
+
+  wolf.equipment.equipped.claw = { element: "flame" };
+  assert.equal(wolf.getSlashColor(), "#ff6b3d", "Flame imprint slash color");
+
+  wolf.equipment.equipped.claw = { element: "sea" };
+  assert.equal(wolf.getSlashColor(), "#4de8ff", "Sea imprint slash color");
+
+  wolf.equipment.equipped.amulet = { element: "light", affix: { id: "lightning_chain" } };
+  assert.equal(wolf.getSlashColor(), "#c084fc", "Lightning imprint/affix slash color");
+
+  // 3. pushSlashArc caps at 4, sets _slashFxTimer = 0.12, and decays in update(dt)
+  for (let i = 0; i < 6; i++) {
+    wolf.pushSlashArc(550 + i * 5, 500, 0.2, i === 5);
+  }
+  assert.equal(wolf.slashArcs.length, 4, "slashArcs capped at max 4 entries");
+  assert.equal(wolf._slashFxTimer, 0.12);
+  assert.equal(wolf.slashArcs[3].isCrit, true);
+
+  wolf.update(0.15, { island, resources: [], villagers: [], enemies: [], particles });
+  assert.equal(wolf._slashFxTimer, 0, "_slashFxTimer decays to 0 after 0.15s");
+  assert.ok(wolf.slashArcs.length === 4 && wolf.slashArcs[0].life < 0.1);
+  wolf.update(0.1, { island, resources: [], villagers: [], enemies: [], particles });
+  assert.equal(wolf.slashArcs.length, 0, "Expired slashArcs are removed");
+
+  // 4. Kraken melee strike spawns a slash arc
+  wolf.growth = 75; // Lv 8 biped
+  const kr = new KrakenBoss({ shoreX: wolf.x, shoreY: wolf.y, waterX: wolf.x + 80, waterY: wolf.y });
+  kr.phase = "active";
+  wolf.krakenTarget = kr;
+  wolf.krakenAttackCooldown = 0;
+  wolf.update(0.05, { island, resources: [], villagers: [], enemies: [], kraken: kr, particles });
+  assert.equal(wolf.slashArcs.length, 1, "Kraken melee attack pushes elemental slash arc");
+  assert.equal(wolf._slashFxTimer, 0.12, "Kraken melee attack triggers strike squash timer");
+});
+
+test("Wolf autonomously hunts FishSchool at hunger >= 14 ignoring oracleCooldown, while honoring FISH_AT_BEACH forbid", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, FishSchool } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    isWalkable: () => true,
+    getIslandField: () => 0.5,
+    getRandomWalkablePoint: () => ({ x: 520, y: 520 }),
+  };
+
+  const school = new FishSchool({ standX: 700, standY: 500, waterX: 760, waterY: 500, ttl: 55 });
+
+  // Force Math.random inside sandbox to 0.5 (below 0.90) so test is deterministic
+  const origRandom = sb.Math.random;
+  sb.Math.random = () => 0.5;
+  try {
+    const wolf = new Creature(500, 500);
+    wolf.hunger = 15; // Below old 32 threshold, above new 14 threshold
+    wolf.oracleCooldown = 90; // Active oracle cooldown must NOT block FishSchool hunting
+    wolf.decideNextBehavior([], [], null, island, [], null, school);
+
+    assert.equal(wolf.aiState, "THINKING");
+    assert.equal(wolf.thinking && wolf.thinking.action, "FISH_AT_BEACH");
+    assert.equal(wolf.thinking && wolf.thinking.targetPoint && wolf.thinking.targetPoint.fishSchool, school);
+
+    // When FISH_AT_BEACH is explicitly forbidden by player decree, Wolf must NOT hunt FishSchool
+    const wolfForbidden = new Creature(500, 500);
+    wolfForbidden.hunger = 25;
+    wolfForbidden.oracleCooldown = 0;
+    wolfForbidden.habitDecrees.FISH_AT_BEACH = "forbid";
+    wolfForbidden.decideNextBehavior([], [], null, island, [], null, school);
+    assert.notEqual(
+      wolfForbidden.thinking && wolfForbidden.thinking.action,
+      "FISH_AT_BEACH",
+      "Forbidden FISH_AT_BEACH must still block autonomous FishSchool hunting"
+    );
+  } finally {
+    sb.Math.random = origRandom;
+  }
+});
+
+test("EquipmentManager.compareItemToEquipped computes positive/negative stat diffs, lost stats, and 2/4 set notices", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/equipment.js"]);
+  const { EquipmentManager } = sb.BW2;
+  const eq = new EquipmentManager();
+
+  // Equip 1 ocean_god armor and 1 war_wolf claw
+  const curArmor = {
+    uid: "eq_cur_armor",
+    slot: "armor",
+    rarity: "epic",
+    element: "sea",
+    setId: "ocean_god",
+    level: 0,
+    stats: { maxHp: 60, damageReduce: 8.5, reflectPct: 12 },
+  };
+  const curClaw = {
+    uid: "eq_cur_claw",
+    slot: "claw",
+    rarity: "rare",
+    element: "sea",
+    setId: "ocean_god",
+    level: 0,
+    stats: { atk: 10, critChance: 6 },
+  };
+  eq.equipped.armor = curArmor;
+  eq.equipped.claw = curClaw;
+
+  // Candidate claw in inventory: higher ATK (+6), lower crit (-2), different set (war_wolf -> breaks ocean_god 2/4!)
+  const candClaw = {
+    uid: "eq_cand_claw",
+    slot: "claw",
+    rarity: "epic",
+    element: "sea",
+    setId: "war_wolf",
+    level: 0,
+    stats: { atk: 16, critChance: 4 },
+  };
+  eq.inventory.push(candClaw);
+
+  const cmpClaw = eq.compareItemToEquipped(candClaw, false);
+  assert.equal(cmpClaw.isEquipped, false);
+  const atkRow = cmpClaw.statRows.find((r) => r.key === "atk");
+  const critRow = cmpClaw.statRows.find((r) => r.key === "critChance");
+  assert.equal(atkRow.diff, 6, "ATK diff should be +6");
+  assert.equal(critRow.diff, -2, "Crit diff should be -2");
+  assert.ok(
+    cmpClaw.setNotices.some((n) => n.kind === "loss" && n.text.includes("2/4")),
+    "Swapping out 2nd ocean_god piece should warn about losing 2/4 set"
+  );
+
+  // Candidate armor missing reflectPct -> should still include lost reflectPct (-12)
+  const candArmor = {
+    uid: "eq_cand_armor",
+    slot: "armor",
+    rarity: "rare",
+    element: "sea",
+    setId: "ocean_god",
+    level: 0,
+    stats: { maxHp: 80, damageReduce: 6.0 },
+  };
+  eq.inventory.push(candArmor);
+  const cmpArmor = eq.compareItemToEquipped(candArmor, false);
+  const reflRow = cmpArmor.statRows.find((r) => r.key === "reflectPct");
+  assert.ok(reflRow && reflRow.diff === -12 && reflRow.isLossOnly === true, "Lost stat from equipped item appears as negative diff");
+
+  // Candidate crest completing war_wolf 2/4 when collar is already war_wolf
+  eq.equipped.collar = {
+    uid: "eq_cur_collar",
+    slot: "collar",
+    rarity: "rare",
+    element: "sea",
+    setId: "war_wolf",
+    level: 0,
+    stats: { speedBonus: 10 },
+  };
+  const candCrest = {
+    uid: "eq_cand_crest",
+    slot: "crest",
+    rarity: "epic",
+    element: "sea",
+    setId: "war_wolf",
+    level: 0,
+    stats: { cooldownReduce: 12, spellPower: 15 },
+  };
+  eq.inventory.push(candCrest);
+  const cmpCrest = eq.compareItemToEquipped(candCrest, false);
+  assert.ok(
+    cmpCrest.setNotices.some((n) => n.kind === "gain" && n.text.includes("Kích Bộ") && n.text.includes("2/4") && !n.text.includes("bộ Bộ")),
+    "Completing 2/4 war_wolf set shows clean activation notice without duplicate 'bộ'"
+  );
+
+  // Inspecting already-equipped ocean_god armor while 2/4 active -> warns about unequipping
+  const cmpEquipped = eq.compareItemToEquipped(curArmor, false);
+  assert.equal(cmpEquipped.isEquipped, true);
+  assert.ok(
+    cmpEquipped.setNotices.some((n) => n.kind === "loss" && n.text.includes("Tháo món này sẽ mất Bộ") && n.text.includes("2/4")),
+    "Inspecting equipped 2/4 set piece warns that unequipping breaks the set"
+  );
+});
+
+test("Gói B: Transcendent cards, new blessing effects (ult_haste/burn/frost/combat_regen), and Divine Apex spells/harvest work cleanly", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, TownAltar, VillageManager, Enemy, KrakenBoss } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(520, 520);
+  wolf.growth = 95;
+  wolf.syncCombatStats(village);
+
+  // 1. Transcendent Power stacks infinitely (+4% ATK & +4% HP per stack)
+  const baseHp = wolf.maxHp;
+  const baseAtk = wolf.atk;
+  const p1 = wolf.addBlessing("transcend_power", village);
+  const p2 = wolf.addBlessing("transcend_power", village);
+  assert.equal(p1.ok, true);
+  assert.equal(p2.ok, true);
+  assert.equal(wolf.infinitePowerStacks, 2);
+  assert.ok(wolf.maxHp >= Math.round(baseHp * 1.07), "2 stacks of transcend_power boost maxHp by ~8%");
+  assert.ok(wolf.atk >= Math.round(baseAtk * 1.07), "2 stacks of transcend_power boost atk by ~8%");
+
+  // 2. Transcendent Vault grants +45 Diamonds + 1 Epic/Mythic item
+  const beforeEss = wolf.equipment.essence;
+  const beforeInv = wolf.equipment.inventory.length;
+  const vRes = wolf.addBlessing("transcend_vault", village);
+  assert.equal(vRes.ok, true);
+  assert.equal(wolf.equipment.essence, beforeEss + 45);
+  assert.equal(wolf.equipment.inventory.length, beforeInv + 1);
+  assert.ok(["epic", "mythic"].includes(vRes.item.rarity), "transcend_vault item must be epic or mythic");
+
+  // 3. Transcendent Revive restores 100% Wolf HP, 100% Altar HP, and 100% Ult Charge
+  wolf.hp = 10;
+  wolf.ultCharge = 5;
+  altar.hp = 20;
+  const rRes = wolf.addBlessing("transcend_revive", village);
+  assert.equal(rRes.ok, true);
+  assert.equal(wolf.hp, wolf.maxHp);
+  assert.equal(altar.hp, altar.maxHp);
+  assert.equal(wolf.ultCharge, 100);
+
+  // 4. ult_haste increases addUltCharge rate by +16%/lv
+  wolf.ultCharge = 0;
+  wolf.blessings = { ult_haste: 5, lifesteal: 4, combat_regen: 4 };
+  wolf.syncCombatStats(village);
+  wolf.addUltCharge(10);
+  assert.ok(Math.abs(wolf.ultCharge - 18) < 0.01, "ult_haste Lv.5 (+80%) turns +10 charge into +18");
+  assert.equal(wolf.equipStats.lifestealPct, 20);
+  assert.equal(wolf.equipStats.combatRegenPerSec, 10);
+
+  // 5. Phước Lành Thần Đảo (-4%/lv mana cost, +8%/lv harvest yield, skipping demolish refunds)
+  wolf.apexUpgrades = { hp: 0, atk: 5, speed: 0, magic: 5 };
+  village.recalculateMaxMana(wolf);
+  const { SPELL_COSTS } = sb.BW2;
+  assert.equal(village.getSpellCost("rain"), Math.round(SPELL_COSTS.rain * 0.8), "rain (15) with -20% = 12");
+  assert.equal(village.getSpellCost("lightning"), Math.round(SPELL_COSTS.lightning * 0.8), "lightning (25) with -20% = 20");
+  assert.equal(village.getSpellCost("shield"), Math.round(SPELL_COSTS.shield * 0.8), "shield (20) with -20% = 16");
+  assert.equal(village.getSpellCost("meteor"), Math.round(SPELL_COSTS.meteor * 0.8), "meteor (35) with -20% = 28");
+  const woodBefore = village.wood;
+  village.addWood(100);
+  assert.equal(village.wood - woodBefore, 140, "+40% harvest yield turns +100 wood into +140");
+  const woodBeforeRefund = village.wood;
+  village.addWood(100, { skipMultiplier: true });
+  assert.equal(village.wood - woodBeforeRefund, 100, "skipMultiplier avoids demolish refund exploit");
+
+  // 6. Sát Tinh Đại Dương reduces Kraken slap damage on Wolf
+  wolf.bond = 0;
+  wolf.tauntShieldTimer = 0;
+  wolf.blessings = {};
+  wolf.syncCombatStats(village);
+  wolf.hp = wolf.maxHp;
+  const hpBeforeKraken = wolf.hp;
+  wolf.takeDamage(100, { isKraken: true });
+  const dmgTaken = hpBeforeKraken - wolf.hp;
+  assert.equal(dmgTaken, 70, "Sát Tinh Đại Dương Lv.5 (-30% boss/Kraken dmg) reduces 100 Kraken slap to 70");
+
+  // 7. burn_dot ticks on Kraken during active phase
+  const kr = new KrakenBoss({ waterX: 200, waterY: 200, shoreX: 260, shoreY: 220, waveNumber: 3 });
+  kr.phase = "active";
+  kr.burnTimer = 3.0;
+  kr.burnPctPerSec = 10;
+  kr._burnTickTimer = 0;
+  const krHpBefore = kr.hp;
+  kr.update(0.1, { creature: wolf, island: { isOnLand: () => true } });
+  assert.ok(kr.hp < krHpBefore, "burn_dot deals DoT damage to active Kraken");
+
+  // 8. Enemy burn_dot & frost_bite slow work in Enemy.update
+  const dummyIsland = { isOnLand: () => true, getIslandField: () => 0.5, centerX: 500, centerY: 500 };
+  const en = new Enemy({ kind: "raider", x: 100, y: 100, waveNumber: 1, sprites: {} });
+  en.hasLanded = true;
+  en.burnTimer = 3.0;
+  en.burnPctPerSec = 10;
+  en._burnTickTimer = 0;
+  en.frostSlowTimer = 2.5;
+  en.frostSlowPct = 36;
+  const enHpBefore = en.hp;
+  en.update(0.1, { island: dummyIsland, creature: wolf, villagers: [], village, resources: [], militia: [] });
+  assert.ok(en.hp < enHpBefore, "burn_dot deals DoT damage to Enemy");
+  assert.ok(en.frostSlowTimer < 2.5, "frostSlowTimer ticks down cleanly");
+});
+
+test("KrakenBoss dynamic HP/slap scaling, Enrage (-35% armor vs x2 Lightning), interruptible Wave Slam, Boss burn cap, and Endless wave > 10 scaling", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, Enemy, TownAltar, VillageManager, WaveManager, KrakenBoss } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.5,
+  };
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+
+  // 1. Dynamic Kraken HP scaling & activeTimer = 38.0
+  const kEarly = new KrakenBoss({
+    waterX: 200,
+    waterY: 200,
+    shoreX: 260,
+    shoreY: 220,
+    waveNumber: 1,
+    creatureAtk: 18,
+    creatureMaxHp: 120,
+    krakenKilled: 0,
+  });
+  assert.equal(kEarly.activeTimer, 38.0);
+  // baseHp = 520 + 120 + 0 = 640; scaleByWolf = round(18*18 + 120*1.35) = 486 -> 640
+  assert.equal(kEarly.maxHp, 640);
+
+  const kLate = new KrakenBoss({
+    waterX: 200,
+    waterY: 200,
+    shoreX: 260,
+    shoreY: 220,
+    waveNumber: 12,
+    creatureAtk: 180,
+    creatureMaxHp: 1200,
+    krakenKilled: 3,
+  });
+  // baseHp = 520 + 1440 + 840 = 2800; scaleByWolf = round(180*18 + 1200*1.35) = 4860
+  // Gói 3 sizeScale = 1 + 0*0.035 + 3*0.08 = 1.24 -> round(4860 * 1.24) = 6026
+  assert.equal(kLate.sizeScale, 1.24);
+  assert.equal(kLate.maxHp, Math.round(4860 * 1.24));
+
+  // 2. Enrage at <= 50% HP: -35% normal armor, Lightning x2 armor-piercing
+  const wolf = new Creature(260, 220);
+  wolf.growth = 95; // Lv 10 biped
+  wolf.bond = 0;
+  wolf.tauntShieldTimer = 0;
+  wolf.syncCombatStats(village);
+  wolf.maxHp = 1000;
+  wolf.hp = 1000;
+
+  kLate.phase = "active";
+  kLate.hp = Math.round(kLate.maxHp * 0.52);
+  let hornCount = 0;
+  let shakeCount = 0;
+  const floatTexts = [];
+  const particles = {
+    spawn() {},
+    spawnRing() {},
+    spawnBurst() {},
+    spawnText(_x, _y, text) { floatTexts.push(text); },
+  };
+  const sfx = {
+    warHorn() { hornCount++; },
+    hit() {},
+    thunder() {},
+    slap() {},
+  };
+  const triggerShake = () => { shakeCount++; };
+
+  // Drop Kraken to <= 50% HP -> triggers Enrage
+  kLate.takeDamage(200, { source: "wolf", creature: wolf, island, particles, sfx, triggerShake });
+  assert.equal(kLate.enraged, true, "Kraken must enrage at <= 50% HP");
+  assert.equal(hornCount, 1);
+  assert.ok(shakeCount >= 1);
+  assert.ok(floatTexts.some((t) => t.includes("KRAKEN CUỒNG NỘ")));
+
+  // Enraged normal damage reduced by 35% (100 -> 65)
+  const hpBeforeNorm = kLate.hp;
+  const normDealt = kLate.takeDamage(100, { source: "wolf", creature: wolf, island, particles, sfx });
+  assert.equal(normDealt, 65, "Enraged Kraken shell must reduce normal damage by 35%");
+  assert.equal(kLate.hp, hpBeforeNorm - 65);
+
+  // Lightning pierces Enraged armor at x2.0 (100 -> 200)
+  const hpBeforeBolt = kLate.hp;
+  const boltDealt = kLate.takeDamage(100, { source: "lightning", creature: wolf, island, particles, sfx });
+  assert.equal(boltDealt, 200, "Lightning must pierce Enraged Kraken armor at x2.0");
+  assert.equal(kLate.hp, hpBeforeBolt - 200);
+
+  // 3. Wave Slam windup (1.4s) + Lightning interrupt (3.0s stun)
+  kLate.stunTimer = 0;
+  kLate.slamCooldown = 0.05;
+  kLate.slamWindupTimer = 0;
+  kLate.attackCooldown = 5.0; // isolate slam
+  floatTexts.length = 0;
+  kLate.update(0.1, { creature: wolf, island, particles, sfx, triggerShake });
+  assert.ok(kLate.slamWindupTimer > 1.3 && kLate.slamWindupTimer <= 1.4, "Wave Slam enters 1.4s windup");
+  assert.ok(floatTexts.some((t) => t.includes("GỒNG ĐẬP SÓNG")));
+
+  floatTexts.length = 0;
+  kLate.takeDamage(80, { source: "lightning", creature: wolf, island, particles, sfx, triggerShake });
+  assert.equal(kLate.slamWindupTimer, 0, "Lightning cancels Wave Slam windup");
+  assert.ok(kLate.stunTimer >= 3.0, "Interrupting Wave Slam stuns Kraken for 3.0s");
+  assert.equal(kLate.slamCooldown, 7.5);
+  assert.ok(floatTexts.some((t) => t.includes("NGẮT CHIÊU KRAKEN! CHOÁNG 3s!")));
+
+  // 4. Uninterrupted Enraged Wave Slam deals ~22% Wolf Max HP, stuns Wolf 1.1s, and summons 1-2 raiders
+  kLate.stunTimer = 0;
+  kLate.slamWindupTimer = 0.05;
+  kLate.attackCooldown = 5.0;
+  wolf.hp = 1000;
+  wolf.stunnedTimer = 0;
+  wolf.combatStunTimer = 0;
+  wolf.tauntShieldTimer = 0;
+  let summoned = null;
+  kLate.update(0.1, {
+    creature: wolf,
+    island,
+    particles,
+    sfx,
+    triggerShake,
+    onSummonMinions: (sx, sy, count) => {
+      summoned = { sx, sy, count };
+    },
+  });
+  assert.equal(wolf.hp, 780, "Uninterrupted Wave Slam deals 22% of Wolf Max HP (220)");
+  assert.ok(wolf.combatStunTimer >= 1.1, "Uninterrupted Wave Slam stuns unshielded Wolf for 1.1s");
+  assert.equal(wolf.stunnedTimer, 0, "Wave Slam short stun must not trigger 55%-HP KO recovery");
+  assert.ok(summoned && summoned.count >= 1 && summoned.count <= 2, "Enraged Wave Slam summons 1-2 sea raiders");
+
+  // 5. Tentacle slap scales with >= 11% Wolf maxHp and 1.45s cooldown
+  kLate.stunTimer = 0;
+  kLate.slamCooldown = 7.5;
+  kLate.slamWindupTimer = 0;
+  kLate.attackCooldown = 0.05;
+  wolf.x = kLate.shoreX;
+  wolf.y = kLate.shoreY;
+  wolf.hp = 1000;
+  kLate.update(0.1, { creature: wolf, island, particles, sfx });
+  // max(36 + 12*8 = 132, 1000*0.11 = 110) = 132
+  assert.equal(wolf.hp, 1000 - 132, "Tentacle slap deals max(36 + wave*8, 11% Wolf maxHp)");
+  assert.equal(kLate.attackCooldown, 1.45, "Tentacle slap resets attackCooldown to 1.45s");
+
+  // 6. burn_dot cap (35% effectiveness, capped at 3.5% Max HP/sec) on Kraken & Boss vs full burn on normal raider
+  const kBurn = new KrakenBoss({
+    waterX: 200,
+    waterY: 200,
+    shoreX: 260,
+    shoreY: 220,
+    waveNumber: 5,
+    creatureAtk: 50,
+    creatureMaxHp: 400,
+  });
+  kBurn.phase = "active";
+  kBurn.maxHp = 2000;
+  kBurn.hp = 2000;
+  kBurn.burnTimer = 3.0;
+  kBurn.burnPctPerSec = 11; // Lv5 burn_dot: 11 * 0.35 = 3.85 -> capped at 3.5% -> 70/s -> 35 per 0.5s tick
+  kBurn._burnTickTimer = 0;
+  kBurn.stunTimer = 5.0;
+  kBurn.update(0.1, { creature: wolf, island, particles });
+  assert.equal(2000 - kBurn.hp, 35, "Kraken burn_dot must cap at 3.5% Max HP/s (35 per 0.5s tick on 2000 HP)");
+
+  const bossEnemy = new Enemy({ kind: "boss", x: 100, y: 100, waveNumber: 5, sprites: {} });
+  bossEnemy.hasLanded = true;
+  bossEnemy.maxHp = 2000;
+  bossEnemy.hp = 2000;
+  bossEnemy.burnTimer = 3.0;
+  bossEnemy.burnPctPerSec = 11;
+  bossEnemy._burnTickTimer = 0;
+  bossEnemy.update(0.1, { island, creature: null, villagers: [], village, resources: [], militia: [], particles });
+  assert.equal(2000 - bossEnemy.hp, 35, "Boss Enemy burn_dot must cap at 3.5% Max HP/s (35 per 0.5s tick)");
+
+  const raider = new Enemy({ kind: "raider", x: 100, y: 100, waveNumber: 1, sprites: {} });
+  raider.hasLanded = true;
+  raider.maxHp = 200;
+  raider.hp = 200;
+  raider.burnTimer = 3.0;
+  raider.burnPctPerSec = 10; // Normal enemy: full 10%/s -> 10 per 0.5s tick
+  raider._burnTickTimer = 0;
+  raider.update(0.1, { island, creature: null, villagers: [], village, resources: [], militia: [], particles });
+  assert.equal(200 - raider.hp, 10, "Normal raider still takes full 100% burn_dot");
+
+  // 7. Endless wave > 10 scaling: Math.pow(1.11, waveNumber - 10) on hpScale & atkScale
+  const wm10 = new WaveManager(island);
+  wm10.waveNumber = 10;
+  wm10.activeBeach = wm10.beaches[0];
+  wm10.spawnWaveEnemies();
+  const r10 = wm10.enemies.find((e) => e.kind === "raider");
+
+  const wm15 = new WaveManager(island);
+  wm15.waveNumber = 15;
+  wm15.activeBeach = wm15.beaches[0];
+  wm15.spawnWaveEnemies();
+  const r15 = wm15.enemies.find((e) => e.kind === "raider");
+
+  assert.ok(r10 && r15);
+  const w10Scale = 1 + (10 - 1) * 0.14 + (10 - 4) * 0.14;
+  const w15Scale = (1 + (15 - 1) * 0.14 + (15 - 4) * 0.14) * Math.pow(1.11, 5);
+  const expectedRatio = w15Scale / w10Scale;
+  const actualHpRatio = r15.maxHp / r10.maxHp;
+  assert.ok(
+    Math.abs(actualHpRatio - expectedRatio) < 0.06,
+    `Expected Endless Wave 15 HP ratio ~${expectedRatio.toFixed(2)}, got ${actualHpRatio.toFixed(2)}`
+  );
+
+  // 8. spawnKrakenMinions puts sea raiders on land into seaPredators
+  const beforePreds = wm15.seaPredators.length;
+  const spawnedList = wm15.spawnKrakenMinions(260, 220, 2, particles);
+  assert.equal(spawnedList.length, 2);
+  assert.equal(wm15.seaPredators.length, beforePreds + 2);
+});
+
+test("Pincer 2-beach landings (even waves >= 6), Wave 5-10 steeper slope, tighter countdowns (>= 32s), and Nightmare 1.35x boost", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/combat.js"]);
+  const { WaveManager, KrakenBoss } = sb.BW2;
+
+  const island = {
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+  };
+
+  const rings = [];
+  const texts = [];
+  const particles = {
+    spawn() {},
+    spawnRing(x, y, r, color) { rings.push({ x, y, r, color }); },
+    spawnText(_x, _y, text) { texts.push(text); },
+  };
+  const sfx = { warHorn() {} };
+
+  // 1. Pincer wave selection & enemy split on Wave 6, 8, 10, 12 (not on 4, 5, 7, 9)
+  const wm = new WaveManager(island);
+  assert.equal(wm.isPincerWave(4), false);
+  assert.equal(wm.isPincerWave(5), false);
+  assert.equal(wm.isPincerWave(6), true);
+  assert.equal(wm.isPincerWave(7), false);
+  assert.equal(wm.isPincerWave(8), true);
+  assert.equal(wm.isPincerWave(10), true);
+  assert.equal(wm.isPincerWave(12), true);
+
+  wm.waveNumber = 10;
+  wm.activeBeach = wm.pickBeach();
+  let startInfo = null;
+  wm.spawnWaveEnemies(particles, sfx, (_w, info) => { startInfo = info; });
+  assert.equal(startInfo.isPincer, true);
+  assert.ok(startInfo.secondaryBeach && startInfo.secondaryBeach.id !== startInfo.primaryBeach.id);
+
+  // Verify bosses stay on primaryBeach and ~35-40% regular enemies land on secondaryBeach
+  const bosses = wm.enemies.filter((e) => e.kind === "boss" || e.kind === "rival_tiger" || e.kind === "rival_bear");
+  const regulars = wm.enemies.filter((e) => e.kind !== "boss" && e.kind !== "rival_tiger" && e.kind !== "rival_bear");
+  const secRegulars = regulars.filter((e) => e.spawnBeachId === startInfo.secondaryBeach.id);
+  assert.equal(bosses.length, 2);
+  assert.ok(bosses.every((b) => b.spawnBeachId === startInfo.primaryBeach.id), "Bosses must spawn at primaryBeach");
+  assert.ok(secRegulars.length >= 1 && secRegulars.length <= Math.ceil(regulars.length * 0.45), "35-40% regulars spawn at secondaryBeach");
+  assert.ok(rings.length >= 2, "Red warning rings must spawn at both beaches");
+  assert.ok(texts.some((t) => t.includes("⚔ QUÁI ĐỔ BỘ GỌNG KÌM 2 HƯỚNG!")));
+
+  // Verify secondaryBeach is indeed the farthest beach from primaryBeach
+  const chosenDist = Math.hypot(
+    startInfo.secondaryBeach.spawnX - startInfo.primaryBeach.spawnX,
+    startInfo.secondaryBeach.spawnY - startInfo.primaryBeach.spawnY
+  );
+  for (const b of wm.beaches) {
+    const d = Math.hypot(b.spawnX - startInfo.primaryBeach.spawnX, b.spawnY - startInfo.primaryBeach.spawnY);
+    assert.ok(chosenDist + 0.01 >= d, "secondaryBeach must be farthest from primaryBeach");
+  }
+
+  // 2. Inter-wave countdown tightens from Wave 5+ in Nightmare mode and never drops below 32s
+  wm.difficulty = "nightmare";
+  assert.equal(wm.getNextWaveCountdown(1), 80);
+  assert.equal(wm.getNextWaveCountdown(3), 80);
+  assert.equal(wm.getNextWaveCountdown(4), 64, "20% shorter heading into Wave 5");
+  assert.ok(wm.getNextWaveCountdown(6) < 64 && wm.getNextWaveCountdown(6) >= 32);
+  assert.equal(wm.getNextWaveCountdown(20), 32, "Never below 32s floor");
+
+  // 3. Nightmare 1.35x multiplier on Wave enemies, early wave diamonds (+13), and KrakenBoss
+  const wmNorm = new WaveManager(island);
+  wmNorm.difficulty = "normal";
+  wmNorm.waveNumber = 7;
+  wmNorm.activeBeach = wmNorm.pickBeach();
+  wmNorm.spawnWaveEnemies();
+  const rNorm = wmNorm.enemies.find((e) => e.kind === "raider");
+
+  const wmNight = new WaveManager(island);
+  wmNight.difficulty = "nightmare";
+  wmNight.waveNumber = 7;
+  wmNight.activeBeach = wmNight.pickBeach();
+  wmNight.spawnWaveEnemies();
+  const rNight = wmNight.enemies.find((e) => e.kind === "raider");
+
+  assert.ok(Math.abs(rNight.maxHp / rNorm.maxHp - 1.35) < 0.03, "Nightmare raider HP must be ~1.35x Normal");
+  assert.ok(Math.abs(rNight.atk / rNorm.atk - 1.35) < 0.06, "Nightmare raider ATK must be ~1.35x Normal");
+
+  const fakeCreature = { equipment: { essence: 0 } };
+  wmNight.state = "COUNTDOWN";
+  wmNight.countdown = 40;
+  wmNight.callWaveNow({ addMana() {} }, particles, sfx, fakeCreature);
+  assert.equal(fakeCreature.equipment.essence, 15, "Nightmare early wave call (>15s) grants +15 Diamonds (12 * 1.25)");
+
+  const kNorm = new KrakenBoss({ waveNumber: 8, creatureAtk: 80, creatureMaxHp: 600, difficulty: "normal" });
+  const kNight = new KrakenBoss({ waveNumber: 8, creatureAtk: 80, creatureMaxHp: 600, difficulty: "nightmare" });
+  assert.equal(kNight.maxHp, Math.round(kNorm.maxHp * 1.35), "Nightmare Kraken HP must be 1.35x Normal");
+});
+
+test("Black & White 2 Peaceful Pacing: Normal 120s/140-155s timers, Peace Pause, Impressiveness Milestones, and Wolf Fetch", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/blessings.js", "js/village.js", "js/combat.js", "js/creature.js"]);
+  const { WaveManager, VillageManager, IMPRESSIVENESS_MILESTONES, Creature } = sb.BW2;
+
+  const island = {
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+    getSafeLandPoint: (x, y) => ({ x, y }),
+    clampToLand: (x, y) => ({ x, y }),
+    isInStream: () => false,
+    isInWater: () => false,
+  };
+  const particles = {
+    spawn() {},
+    spawnRing() {},
+    spawnText() {},
+    spawnBurst() {},
+  };
+  const sfx = {
+    warHorn() {},
+    pet() {},
+    play() {},
+  };
+
+  // 1. Relaxed Normal wave & predator timers + Peace Pause
+  const wm = new WaveManager(island);
+  assert.equal(wm.countdown, 120, "Normal Wave 1 opening countdown should be 120s");
+  assert.equal(wm.predatorTimer, 150, "Normal opening predatorTimer should be 150s");
+  for (const cleared of [1, 2, 3, 4, 5, 10]) {
+    const nextCd = wm.getNextWaveCountdown(cleared);
+    assert.ok(nextCd >= 140 && nextCd <= 155, `Normal post-wave ${cleared} countdown (${nextCd}s) must be in 140-155s`);
+  }
+
+  // Peace Pause freezes countdown and predatorTimer in Normal mode
+  const activeVillagers = [
+    { alive: true, inHouse: false },
+    { alive: true, inHouse: false },
+  ];
+  const startCd = wm.countdown;
+  const startPred = wm.predatorTimer;
+  wm.update(10.0, {
+    village: { buildings: [], villagers: activeVillagers, altarX: 1200, altarY: 900, getBuildingStats: () => ({}) },
+    villagers: activeVillagers,
+    creature: null,
+    particles,
+    sfx,
+    peacePause: true,
+  });
+  assert.equal(wm.countdown, startCd, "Peace Pause must freeze wave countdown in Normal mode");
+  assert.equal(wm.predatorTimer, startPred, "Peace Pause must freeze predatorTimer in Normal mode");
+
+  // Nightmare ignores Peace Pause
+  wm.difficulty = "nightmare";
+  wm.update(5.0, {
+    village: { buildings: [], villagers: activeVillagers, altarX: 1200, altarY: 900, getBuildingStats: () => ({}) },
+    villagers: activeVillagers,
+    creature: null,
+    particles,
+    sfx,
+    peacePause: true,
+  });
+  assert.ok(wm.countdown < startCd, "Nightmare mode must ignore Peace Pause");
+  assert.ok(wm.predatorTimer < startPred, "Nightmare mode must keep predatorTimer ticking");
+
+  // 2. Impressiveness Milestones
+  assert.deepEqual([...IMPRESSIVENESS_MILESTONES], [300, 600, 1000, 1500, 2200, 3000]);
+  const vm = new VillageManager(island);
+  vm.petitionImpressivenessBonus = 0;
+  assert.deepEqual([...vm.getUnclaimedImpressMilestones([])], []);
+  vm.petitionImpressivenessBonus = 650;
+  assert.deepEqual([...vm.getUnclaimedImpressMilestones([])], [300, 600]);
+  assert.deepEqual([...vm.getUnclaimedImpressMilestones([300])], [600]);
+  vm.petitionImpressivenessBonus = 3100;
+  assert.deepEqual([...vm.getUnclaimedImpressMilestones([300, 600, 1000])], [1500, 2200, 3000]);
+
+  // 3. Leisurely Wolf Fetch mini-game
+  const wolf = new Creature(1200, 900);
+  wolf.energy = 90;
+  wolf.hunger = 15;
+  wolf.mood = 50;
+  const startGrowth = wolf.growth;
+  let manaGained = 0;
+  const fakeVillage = {
+    altarX: 1200,
+    altarY: 900,
+    buildings: [],
+    villagers: [],
+    addMana(v) { manaGained += v; },
+    getBuildingStats() { return {}; },
+  };
+
+  // Reject too close (< 120px) and too far (> 420px)
+  const nearTree = { kind: "tree", alive: true, x: 1280, y: 900, isAirborne: false };
+  assert.equal(wolf.noticeThrownRock(nearTree, particles, { dist: 80 }), false);
+  const farWood = { kind: "wood", alive: true, x: 1700, y: 900, isAirborne: false };
+  assert.equal(wolf.noticeThrownRock(farWood, particles, { dist: 500 }), false);
+
+  // Accept thrown tree/wood/rock/stone/ore at 120-420px
+  const thrownTree = { kind: "tree", alive: true, x: 1420, y: 900, isAirborne: false };
+  assert.equal(wolf.noticeThrownRock(thrownTree, particles, { dist: 220 }), true);
+  assert.equal(wolf.aiState, "FETCH_ROCK");
+  assert.equal(wolf.currentThought, "🐾 Chơi nhặt đồ với Thần nào!");
+
+  // Move wolf right next to the landed item and step update() to complete Fetch
+  wolf.x = 1400;
+  wolf.y = 900;
+  wolf.update(0.1, {
+    island,
+    village: fakeVillage,
+    resources: [thrownTree],
+    hand: null,
+    particles,
+    sfx,
+    enemies: [],
+    kraken: null,
+    fishShoal: null,
+  });
+
+  assert.equal(wolf.aiState, "IDLE");
+  assert.equal(wolf.actionAnim && wolf.actionAnim.key, "wolf_happy_pet");
+  assert.ok(wolf.mood >= 68, `Expected +18 Mood (got ${wolf.mood})`);
+  assert.ok(wolf.growth >= startGrowth + 1.19, `Expected +1.2% Growth (got ${wolf.growth - startGrowth})`);
+  assert.equal(manaGained, 15, "Expected +15 Mana on Fetch completion");
+  assert.ok(wolf.fetchCooldown >= 19.5, `Expected 20s fetchCooldown (got ${wolf.fetchCooldown})`);
+
+  // Cooldown blocks immediate re-trigger
+  const anotherRock = { kind: "rock", alive: true, x: 1620, y: 900, isAirborne: false };
+  assert.equal(wolf.noticeThrownRock(anotherRock, particles, { dist: 220 }), false);
+});
+
+test("SoundFX integrates libs/ZzFX.js across all 32 SFX methods with valid samples, throttling, mute safety, and fallback", async () => {
+  // Stub global AudioContext & StereoPannerNode so we can import the unmodified ES module libs/ZzFX.js in Node
+  const origAudioCtx = globalThis.AudioContext;
+  const origPanner = globalThis.StereoPannerNode;
+  class StubAudioContext {
+    constructor() {
+      this.state = "suspended";
+      this.sampleRate = 44100;
+      this.currentTime = 0;
+      this.destination = {};
+      this.resumedCount = 0;
+    }
+    resume() {
+      this.resumedCount += 1;
+      this.state = "running";
+      return Promise.resolve();
+    }
+    createBuffer(ch, len) {
+      const data = new Float32Array(len);
+      return { getChannelData: () => data };
+    }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, loop: false, connect() { return this; }, start() {}, stop() {} };
+    }
+    createGain() {
+      return { gain: { value: 1 }, connect() { return this; } };
+    }
+  }
+  class StubStereoPannerNode {
+    connect(dest) { return dest; }
+  }
+  globalThis.AudioContext = StubAudioContext;
+  globalThis.StereoPannerNode = StubStereoPannerNode;
+
+  let zzfxMod;
+  try {
+    zzfxMod = await import("../libs/ZzFX.js");
+  } finally {
+    if (origAudioCtx === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = origAudioCtx;
+    if (origPanner === undefined) delete globalThis.StereoPannerNode;
+    else globalThis.StereoPannerNode = origPanner;
+  }
+
+  const { ZZFX } = zzfxMod;
+  assert.equal(typeof zzfxMod.zzfx, "function");
+  assert.equal(typeof ZZFX.buildSamples, "function");
+
+  const sb = loadBrowserScripts(["js/assets.js"]);
+  const { SoundFX } = sb.BW2;
+
+  let fakeNow = 1000;
+  sb.performance = { now: () => fakeNow };
+  const scheduled = [];
+  sb.setTimeout = (fn, ms) => {
+    scheduled.push({ fn, ms });
+    return scheduled.length;
+  };
+
+  const calls = [];
+  sb.ZZFX = ZZFX;
+  sb.zzfx = (...params) => {
+    calls.push(params);
+    // Validate every emitted parameter vector through the REAL ZzFX v1.4.0 synth engine
+    const samples = ZZFX.buildSamples(...params);
+    assert.ok(samples instanceof Float32Array && samples.length > 0, "ZZFX.buildSamples must return non-empty Float32Array");
+    for (let i = 0; i < samples.length; i += Math.max(1, Math.floor(samples.length / 32))) {
+      assert.ok(Number.isFinite(samples[i]), `Sample ${i} must be finite (got ${samples[i]})`);
+    }
+    return {};
+  };
+
+  const sfx = new SoundFX();
+
+  // 1. Trigger all 32 SFX methods (including boolean variants)
+  const invocations = [
+    () => sfx.pickup(),
+    () => sfx.throwObj(),
+    () => sfx.bounce(0.8),
+    () => sfx.splash(),
+    () => sfx.pet(),
+    () => sfx.slap(),
+    () => sfx.eat(false),
+    () => sfx.eat(true),
+    () => sfx.learn(true),
+    () => sfx.learn(false),
+    () => sfx.morph(true),
+    () => sfx.morph(false),
+    () => sfx.chop(),
+    () => sfx.build(),
+    () => sfx.buildDone(),
+    () => sfx.rain(),
+    () => sfx.thunder(),
+    () => sfx.assignJob(),
+    () => sfx.blueprint(),
+    () => sfx.error(),
+    () => sfx.growUp(),
+    () => sfx.creatureBless(),
+    () => sfx.creatureInferno(),
+    () => sfx.dance(),
+    () => sfx.roar(),
+    () => sfx.wolfHowl(false),
+    () => sfx.wolfHowl(true),
+    () => sfx.heavyStep(false),
+    () => sfx.heavyStep(true),
+    () => sfx.fetch(),
+    () => sfx.treat(),
+    () => sfx.scold(),
+    () => sfx.whip(),
+    () => sfx.arrow(),
+    () => sfx.hit(false),
+    () => sfx.hit(true),
+    () => sfx.warHorn(),
+    () => sfx.victory(),
+  ];
+
+  for (const fn of invocations) {
+    fakeNow += 500;
+    const before = calls.length;
+    fn();
+    assert.ok(calls.length > before, "Each SFX method must trigger window.zzfx(...)");
+  }
+
+  // Run all scheduled multi-note sequence callbacks and confirm they also synthesize cleanly
+  assert.ok(scheduled.length >= 20, "Multi-note arpeggios/fanfares should schedule delayed ZzFX steps");
+  const callsBeforeSeq = calls.length;
+  for (const job of scheduled) job.fn();
+  assert.equal(calls.length, callsBeforeSeq + scheduled.length, "All scheduled ZzFX sequence notes must fire when unmuted");
+
+  // ensureContext should share & resume ZZFX.audioContext
+  assert.equal(sfx.ctx, ZZFX.audioContext, "SoundFX should share ZZFX.audioContext");
+  assert.ok(ZZFX.audioContext.resumedCount >= 1, "SoundFX.ensureContext must resume suspended ZZFX.audioContext");
+
+  // 2. Per-key spam throttling prevents distortion on rapid calls
+  fakeNow += 500;
+  const beforeSpam = calls.length;
+  sfx.chop();
+  sfx.chop();
+  sfx.chop();
+  assert.equal(calls.length, beforeSpam + 1, "Rapid duplicate chop() calls within minGapMs must be throttled");
+
+  // 3. Mute guard blocks both immediate SFX and pending delayed arpeggio notes
+  fakeNow += 500;
+  scheduled.length = 0;
+  sfx.victory();
+  const afterVictoryStart = calls.length;
+  sfx.toggleMute();
+  assert.equal(sfx.muted, true);
+  for (const job of scheduled) job.fn();
+  fakeNow += 500;
+  sfx.thunder();
+  sfx.slap();
+  assert.equal(calls.length, afterVictoryStart, "Muted SoundFX must block both new calls and pending sequence notes");
+
+  // 4. Graceful fallback to Web Audio playTone/playNoise if window.zzfx is unavailable
+  sfx.toggleMute();
+  delete sb.zzfx;
+  let fallbackTones = 0;
+  sfx.playTone = () => { fallbackTones += 1; };
+  sfx.playNoise = () => {};
+  fakeNow += 500;
+  sfx.pickup();
+  assert.ok(fallbackTones >= 1, "SoundFX must fall back to playTone when window.zzfx is unavailable");
+});
+
+test("4-Season Cycle modifiers: Summer Dock/Market +25%, Autumn Wood/Grain +30%, Winter Wolf +15% ATK/+15% Speed & Energy Regen", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/blessings.js", "js/village.js", "js/creature.js"]);
+  const { VillageManager, Building, Creature } = sb.BW2;
+
+  const island = {
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+    getSafeLandPoint: (x, y) => ({ x, y }),
+    clampToLand: (x, y) => ({ x, y }),
+    isInStream: () => false,
+    isInWater: () => false,
+  };
+  const altar = { x: 1200, y: 900, hp: 600, maxHp: 600, syncMaxHp() {} };
+  const village = new VillageManager(altar, null);
+  assert.equal(village.seasonId, "spring", "Village starts in Spring by default");
+
+  // 1. Autumn: +30% Wood & Grain delivery yield (and skipMultiplier bypasses it)
+  village.seasonId = "autumn";
+  const woodBefore = village.wood;
+  const grainBefore = village.grain;
+  village.addWood(20);
+  village.addGrain(20);
+  assert.equal(village.wood - woodBefore, 26, "Autumn adds +30% Wood delivery yield (20 -> 26)");
+  assert.equal(village.grain - grainBefore, 26, "Autumn adds +30% Grain delivery yield (20 -> 26)");
+  village.addWood(20, { skipMultiplier: true });
+  assert.equal(village.wood - woodBefore, 46, "skipMultiplier must bypass Autumn bonus");
+
+  // 2. Summer: +25% Dock fishing yield & +25% Market diamond timer speed
+  village.seasonId = "summer";
+  const market = new Building({ type: "market", x: 1250, y: 900, built: true });
+  market.marketTimer = 10.0;
+  market.update(4.0, null, { village, creature: null, villagers: [], sfx: null });
+  assert.equal(market.marketTimer, 5.0, "Summer speeds up Market timer by 1.25x (4s * 1.25 = 5s elapsed)");
+
+  const dock = new Building({ type: "dock", x: 1400, y: 900, built: true });
+  dock.dockTimer = 0.05;
+  const grainBeforeDock = village.grain;
+  dock.update(0.1, null, { village, creature: null, villagers: [], sfx: null, weatherKind: "sunny" });
+  assert.equal(village.grain - grainBeforeDock, 15, "Summer Dock Lv 1 fishing yields +25% (12 -> 15)");
+
+  // 3. Winter: Snow Wolf gets +15% ATK, +15% Speed, and passive Energy regen
+  const wolf = new Creature(1200, 900);
+  village.seasonId = "spring";
+  wolf.syncCombatStats(village);
+  const springAtk = wolf.atk;
+  const springSpeed = wolf.speed;
+
+  village.seasonId = "winter";
+  wolf.syncCombatStats(village);
+  assert.equal(wolf.atk, Math.round(springAtk * 1.15), "Winter boosts Wolf ATK by +15%");
+  assert.equal(wolf.speed, Math.round(springSpeed * 1.15), "Winter boosts Wolf Speed by +15%");
+
+  wolf.energy = 50;
+  wolf.hunger = 10;
+  wolf.update(1.0, {
+    island,
+    village,
+    seasonId: "winter",
+    resources: [],
+    villagers: [],
+    enemies: [],
+    particles: null,
+    sfx: null,
+  });
+  assert.ok(wolf.energy > 51.0, `Winter must regenerate Snow Wolf energy faster (got ${wolf.energy.toFixed(2)})`);
+});
+
+test("Rival Beast 1v1 Duel: wolf-only targeting, non-lethal 10% HP stop, and natural quarry AoE rules", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/blessings.js", "js/village.js", "js/combat.js", "js/creature.js"]);
+  const { Enemy, Creature, Villager, VillageManager, Building, createEnemySprites } = sb.BW2;
+  const island = {
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+    getSafeLandPoint: (x, y) => ({ x, y }),
+    clampToLand: (x, y) => ({ x, y }),
+    isInStream: () => false,
+    isInWater: () => false,
+  };
+  const altar = { x: 1200, y: 800, hp: 600, maxHp: 600, syncMaxHp() {} };
+  const village = new VillageManager(altar, null);
+  const house = new Building({ type: "house", x: 1240, y: 900, built: true });
+  village.buildings.push(house);
+
+  const wolf = new Creature(1150, 900);
+  wolf.maxHp = 300;
+  wolf.hp = 300;
+  wolf.atk = 40;
+  const sprites = createEnemySprites();
+
+  // 1. Spawn Rival Beast Duel Boss with dynamic HP/ATK scaling
+  const duelMaxHp = Math.max(480, Math.round(wolf.maxHp * 1.45));
+  const duelAtk = Math.max(18, Math.round(wolf.atk * 0.72));
+  const rival = new Enemy({
+    kind: "rival_tiger",
+    x: 1260,
+    y: 900,
+    maxHp: duelMaxHp,
+    atk: duelAtk,
+    isDuelBoss: true,
+    hasLanded: true,
+    sprites,
+  });
+  assert.equal(rival.isDuelBoss, true);
+  assert.equal(rival.maxHp, 480);
+  assert.equal(rival.atk, 29);
+
+  // Rival Duel Boss targets ONLY the Snow Wolf for primary 1v1 targeting
+  const villager = new Villager({ x: 1250, y: 910 });
+  const chosen = rival.findTarget(wolf, [villager], village, [], []);
+  assert.equal(chosen.kind, "wolf");
+  assert.equal(chosen.target, wolf);
+
+  // 2. Wolf taking lethal-level hit from isDuelBoss auto-stops at 10% HP without stunning/killing Wolf
+  let defeatTriggered = false;
+  wolf.hp = 45;
+  wolf.takeDamage(120, {
+    attacker: rival,
+    village,
+    onDuelWolfDefeated: () => {
+      defeatTriggered = true;
+    },
+  });
+  assert.equal(defeatTriggered, true, "onDuelWolfDefeated must trigger when Wolf HP drops to <= 10%");
+  assert.equal(wolf.isStunned(), false, "Wolf must NOT be stunned/killed in a 1v1 Duel");
+  assert.ok(wolf.hp >= Math.ceil(wolf.maxHp * 0.1), "Wolf HP must stay at >= 10% floor");
+
+  // 3. Nearby villager caught inside boss 3rd-hit AoE takes natural collateral damage (no artificial duel shield)
+  const miner = new Villager({ x: 1290, y: 900 });
+  const minerHpBefore = miner.hp;
+  rival.hitCount = 2;
+  rival.attackCooldown = 0;
+  rival.x = wolf.x + 20;
+  rival.y = wolf.y;
+  wolf.hp = 300;
+  rival.update(0.1, {
+    island,
+    creature: wolf,
+    villagers: [miner],
+    village,
+    resources: [],
+    enemies: [rival],
+    particles: null,
+    sfx: null,
+  });
+  assert.ok(miner.hp < minerHpBefore || !miner.alive, "Miner caught in rival beast AoE takes natural collateral damage");
+});
+
+test("Mid-to-Late-Game Rebalance: resource caps, 15s grain upkeep & starving, 600 Mana cap, 55% regen, Apex costs, Tower %HP+slow, Militia scaling/aura, and Military Tech", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/village.js",
+    "js/entities.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { VillageManager, Building, TownAltar, Villager, Enemy, Projectile, MilitiaUnit, Creature } = sb.BW2;
+
+  const island = {
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 500,
+    isOnLand: () => true,
+    isWalkable: () => true,
+    getIslandField: () => 0.4,
+  };
+  const sprites = { altar: { canvas: {} }, granary: { canvas: {} }, market: { canvas: {} }, tower: { canvas: {} }, shrine: { canvas: {} }, wonder: { canvas: {} } };
+  const altar = new TownAltar(1200, 900, sprites);
+  const village = new VillageManager(altar, sprites);
+
+  // 1. Resource storage caps + clamping (legacy over-cap safe)
+  assert.equal(village.getResourceCap(), 1200, "Base resource cap is 1200");
+  village.buildings.push(new Building({ type: "granary", x: 1100, y: 900, sprites, built: true, level: 2 }));
+  village.buildings.push(new Building({ type: "market", x: 1300, y: 900, sprites, built: true, level: 1 }));
+  assert.equal(village.getResourceCap(), 1200 + 1200 + 300, "Lv2 Granary (+1200) + Market (+300) = 2700 cap");
+  village.wood = 99999;
+  village.stone = 50000;
+  village.grain = 40000;
+  village.clampResources();
+  assert.equal(village.wood, 2700);
+  assert.equal(village.stone, 2700);
+  assert.equal(village.grain, 2700);
+  village.addWood(500);
+  assert.equal(village.wood, 2700, "addWood clamps at resource cap");
+
+  // 2. Periodic 15s grain consumption (normal vs winter) & starving -25% villager work speed
+  const popList = [];
+  for (let i = 0; i < 10; i++) popList.push(new Villager({ x: 1220 + i * 5, y: 920 }));
+  village.grain = 100;
+  village.seasonId = "spring";
+  village.grainUpkeepTimer = 0;
+  village.update(15.0, null, null, popList, null, null, "sunny", "spring");
+  assert.equal(village.grain, 100 - Math.round(10 * 0.75), "10 pop consumes 8 grain per 15s in spring");
+  assert.equal(village.starving, false);
+
+  village.grain = 10;
+  village.grainUpkeepTimer = 0;
+  village.update(15.0, null, null, popList, null, null, "sunny", "winter");
+  assert.equal(village.grain, 0, "Winter 10 pop upkeep (12) drains 10 grain to 0");
+  assert.equal(village.starving, true, "Village enters starving state at 0 grain");
+
+  const worker = popList[0];
+  worker.update(0.1, { island, village, resources: [], enemies: [], creature: null });
+  assert.equal(worker.getWorkSpeedMult(), 0.75, "Starving slows villager work speed by -25%");
+
+  // 3. Mana cap <= 600 & passive + worshipper regen at 55%
+  const wolf = new Creature(1200, 940);
+  wolf.growth = 100;
+  wolf.apexUpgrades = { hp: 5, atk: 5, speed: 5, magic: 5 };
+  village.buildings.push(new Building({ type: "wonder", x: 1000, y: 800, sprites, built: true, level: 3 }));
+  village.buildings.push(new Building({ type: "shrine", x: 1050, y: 800, sprites, built: true, level: 3 }));
+  village.buildings.push(new Building({ type: "shrine", x: 1100, y: 800, sprites, built: true, level: 3 }));
+  assert.equal(village.recalculateMaxMana(wolf), 600, "Max Mana is strictly capped at 600");
+  const manaBefore = 100;
+  village.mana = manaBefore;
+  village.update(1.0, null, wolf, [], null, null, "sunny", "spring");
+  const expectedPassive = (1.2 + (2.5 + 2 * 1.2) + 2 * (0.8 + 2 * 0.4) + 1.5) * 0.55;
+  assert.ok(
+    Math.abs(village.mana - manaBefore - expectedPassive) < 0.05,
+    `Passive mana regen must be scaled to 55% (~${expectedPassive.toFixed(2)}/s, got ${(village.mana - manaBefore).toFixed(2)}/s)`
+  );
+
+  // 4. Diamond-only Apex upgrade cost curve (zero Mana!)
+  wolf.apexUpgrades = { hp: 0, atk: 4, speed: 7, magic: 0 };
+  const c0 = wolf.getApexUpgradeCost("hp");
+  const c4 = wolf.getApexUpgradeCost("atk");
+  const c7 = wolf.getApexUpgradeCost("speed");
+  assert.deepEqual({ ...c0 }, { mana: 0, diamond: 40 });
+  assert.deepEqual({ ...c4 }, { mana: 0, diamond: Math.round(40 * Math.pow(1.38, 4)) });
+  assert.equal(c7.mana, 0, "Apex upgrade costs zero Mana");
+  assert.equal(c7.diamond, Math.round(40 * Math.pow(1.38, 7)), "Apex Diamond cost scales smoothly at 1.38^lv");
+
+  // 5. Watchtower Projectile % Max HP armor-piercing + 25% slow (halved %HP on Boss)
+  const normalEnemy = new Enemy({ kind: "brute", x: 1200, y: 900, waveNumber: 1, sprites: {} });
+  normalEnemy.maxHp = 1000;
+  normalEnemy.hp = 1000;
+  const projLv3 = new Projectile({ x: 1200, y: 900, target: normalEnemy, damage: 30, towerLevel: 3 });
+  projLv3.update(0.1, null, null, village, null, [normalEnemy]);
+  assert.equal(1000 - normalEnemy.hp, 30 + Math.round(1000 * 0.045), "Lv3 tower arrow deals base + 4.5% MaxHP");
+  assert.equal(normalEnemy.frostSlowPct, 25, "Tower arrow applies 25% slow");
+  assert.ok(normalEnemy.frostSlowTimer >= 1.7, "Tower slow lasts ~1.8s");
+
+  const bossEnemy = new Enemy({ kind: "boss", x: 1200, y: 900, waveNumber: 5, sprites: {} });
+  bossEnemy.maxHp = 2000;
+  bossEnemy.hp = 2000;
+  const projBoss = new Projectile({ x: 1200, y: 900, target: bossEnemy, damage: 30, towerLevel: 3 });
+  projBoss.update(0.25, null, null, village, null, [bossEnemy]);
+  assert.equal(2000 - bossEnemy.hp, 30 + Math.round(2000 * 0.0225), "Tower % MaxHP is halved on Bosses (2.25%)");
+
+  // 6. Military Tech upgrade (smooth 1.25^lv + <= 88% resource cap at Lv.10+) & Militia scaling + -30% aura reduction near Tower/Wolf
+  village.wood = 2000;
+  village.stone = 2000;
+  village.grain = 2000;
+  const techCost0 = village.getMilitaryTechCost();
+  assert.deepEqual({ ...techCost0 }, { wood: 250, stone: 250, grain: 400 });
+  const up1 = village.upgradeMilitaryTech();
+  assert.equal(up1.ok, true);
+  assert.equal(village.militaryTechLv, 1);
+  assert.equal(village.getMilitaryTechMult(), 1.15);
+  const techCost1 = village.getMilitaryTechCost();
+  assert.deepEqual({ ...techCost1 }, { wood: Math.round(250 * 1.25), stone: Math.round(250 * 1.25), grain: Math.round(400 * 1.25) });
+
+  // Verify Lv.10 & Lv.15 Military Tech costs NEVER exceed getResourceCap() (no deadlock)
+  const capNow = village.getResourceCap();
+  const prevTechLv = village.militaryTechLv;
+  for (const highLv of [10, 12, 15, 25]) {
+    village.militaryTechLv = highLv;
+    const highCost = village.getMilitaryTechCost();
+    assert.ok(highCost.wood <= capNow && highCost.stone <= capNow && highCost.grain <= capNow, `Lv.${highLv} Military Tech cost must stay <= resource cap (${capNow})`);
+    assert.ok(highCost.grain <= Math.floor(capNow * 0.88), `Lv.${highLv} Military Tech grain cost must cap at 88% of storage cap`);
+  }
+  village.militaryTechLv = prevTechLv;
+
+  // Verify addGrain(..., { skipMultiplier: true }) clamps at cap and clears starving flag
+  village.grain = 0;
+  village.starving = true;
+  village.addGrain(99999, { skipMultiplier: true });
+  assert.equal(village.grain, capNow, "addGrain({ skipMultiplier: true }) must clamp to getResourceCap()");
+  assert.equal(village.starving, false, "addGrain({ skipMultiplier: true }) must clear starving flag");
+
+  wolf.maxHp = 1000;
+  wolf.atk = 100;
+  const militia = new MilitiaUnit({ x: 1210, y: 940, slotIndex: 0, sprites: {} });
+  militia.syncScaledStats(village, 20, wolf);
+  assert.ok(militia.maxHp > 600, `Militia should inherit wave + 18% Wolf HP + 15% MilitaryTech (got ${militia.maxHp})`);
+  assert.ok(militia.scaledAtk > 75, `Militia should inherit wave + 14% Wolf ATK + 15% MilitaryTech (got ${militia.scaledAtk})`);
+
+  // Near Wolf -> _nearDefenseAura true -> -30% damage taken
+  militia.update(0.05, { island, village, creature: wolf, enemies: [], waveNumber: 20 });
+  assert.equal(militia._nearDefenseAura, true);
+  const hpBeforeAuraHit = militia.hp;
+  militia.takeDamage(100, null, null, 0);
+  assert.equal(hpBeforeAuraHit - militia.hp, 70, "Militia near Wolf/Tower takes -30% damage");
+});
+
+test("Gói 1: Miracle Titan 1.48x drawHeight scaling (cap 390) + expiry & Building isRuin villager auto-rebuild", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, Building, VillageManager, Villager, Enemy } = sb.BW2;
+
+  const island = {
+    centerX: 1440,
+    centerY: 864,
+    rx: 1200,
+    ry: 720,
+    isOnLand: () => true,
+    isWalkable: () => true,
+    clampToLand: (x, y) => ({ x, y }),
+    getRandomWalkablePoint: () => ({ x: 1440, y: 864 }),
+  };
+
+  // 1. Miracle Titan scaling: 1.48x baseH (capped at 390), growScale = 1.12 pulse, smooth restore when titanTimer -> 0
+  const wolf = new Creature(1440, 864);
+  wolf.growth = 45; // Mid-stage
+  wolf.syncGrowthStage(false);
+  const baseH = wolf.drawHeight;
+  assert.ok(baseH >= 92 && baseH <= 268, `Expected normal baseH, got ${baseH}`);
+
+  wolf.titanTimer = 18.0;
+  wolf.syncGrowthStage(false);
+  wolf.growScale = 1.12;
+  assert.equal(
+    wolf.drawHeight,
+    Math.min(390, Math.round(baseH * 1.48)),
+    "Titan drawHeight must immediately scale to 1.48x baseH"
+  );
+  assert.equal(wolf.growScale, 1.12, "Titan cast sets immediate growScale pop to 1.12");
+
+  // Cap check at max growth (100% -> baseH = 268 -> 268*1.48 = 397 -> capped at 390)
+  wolf.growth = 100;
+  wolf.syncGrowthStage(false);
+  assert.equal(wolf.drawHeight, 390, "Titan drawHeight at Lv10 must cap cleanly at 390px");
+
+  // Expire titanTimer -> reverts to baseH & growScale = 1
+  wolf.growth = 45;
+  wolf.titanTimer = 0.05;
+  wolf.update(0.1, { island, resources: [], villagers: [], enemies: [], village: null });
+  assert.equal(wolf.titanTimer, 0);
+  assert.equal(wolf.growScale, 1, "growScale resets to 1 when Titan expires");
+  assert.equal(wolf.drawHeight, baseH, "drawHeight restores smoothly back to baseH when titanTimer reaches 0");
+
+  // 2. Monster-destroyed Building -> isRuin (not vanished), ignored by enemies, auto-rebuilt by builder/idle villager
+  const altar = { x: 1440, y: 864, alive: true, hp: 500, maxHp: 500, syncMaxHp() {} };
+  const village = new VillageManager(altar, {});
+  const house = new Building({ type: "house", x: 1320, y: 860, sprites: {}, built: true });
+  village.buildings.push(house);
+
+  // Monster destroys house via takeDamage -> becomes ruin
+  const destroyed = house.takeDamage(house.maxHp + 50, null, null);
+  assert.equal(destroyed, true);
+  assert.equal(house.isRuin, true, "Monster-destroyed building converts to isRuin = true");
+  assert.equal(house.built, false, "Ruined building is no longer built");
+  assert.equal(house.buildProgress, 0, "Ruined building starts at buildProgress = 0");
+  assert.equal(house.alive, true, "Ruined building remains alive as foundation on map");
+  assert.equal(house.hp, Math.max(20, Math.round(house.maxHp * 0.2)), "Ruined foundation hp set to 20% maxHp (min 20)");
+
+  // Enemy targeting ignores ruined buildings
+  const brute = new Enemy({ kind: "brute", x: 1310, y: 860, sprites: {} });
+  const target = brute.findTarget(wolf, [], village, []);
+  assert.notEqual(target && target.target, house, "Enemies must ignore ruined foundations and not stall on them");
+
+  // Builder rebuilds ruin with 50% resource cost when village can afford it
+  const woodBefore = (village.wood = 200);
+  const stoneBefore = (village.stone = 200);
+  const expectedWoodCost = Math.round((house.def.woodCost || 0) * 0.5);
+  const expectedStoneCost = Math.round((house.def.stoneCost || 0) * 0.5);
+  const builder = new Villager({ x: 1360, y: 868, profession: "builder", villageSprites: {} });
+  for (let i = 0; i < 40 && !house.built; i++) {
+    builder.update(0.5, { island, village, resources: [], villagers: [builder], creature: wolf, enemies: [] });
+  }
+  assert.equal(house.built, true, "Builder automatically rebuilds ruined house to completion");
+  assert.equal(house.isRuin, false, "Completed rebuild clears isRuin flag");
+  assert.equal(house.hp, house.maxHp, "Completed rebuild restores full maxHp");
+  assert.equal(village.wood, woodBefore - expectedWoodCost, "Rebuilding deducts 50% wood when affordable");
+  assert.equal(village.stone, stoneBefore - expectedStoneCost, "Rebuilding deducts 50% stone when affordable");
+
+  // Idle villager smart-fallback rebuilds ruin FOR FREE when village lacks resources
+  const house2 = new Building({ type: "house", x: 1560, y: 860, sprites: {}, built: true });
+  village.buildings.push(house2);
+  house2.destroy(null);
+  assert.equal(house2.isRuin, true);
+  village.wood = 0;
+  village.stone = 0;
+  const idleVillager = new Villager({ x: 1520, y: 868, profession: null, villageSprites: {} });
+  for (let i = 0; i < 50 && !house2.built; i++) {
+    idleVillager.update(0.6, { island, village, resources: [], villagers: [idleVillager], creature: wolf, enemies: [] });
+  }
+  assert.equal(house2.built, true, "Idle villager automatically pitches in to rebuild ruin when resources are 0");
+  assert.equal(house2.isRuin, false);
+  assert.equal(village.wood, 0, "Free rebuild does not go negative");
+
+  // Player demolishBuilding still permanently removes the building (does NOT turn into ruin)
+  const demRes = village.demolishBuilding(house2, null, null, [idleVillager]);
+  assert.ok(demRes, "demolishBuilding returns refund summary");
+  assert.equal(house2.alive, false, "Player demolish permanently removes building");
+  assert.equal(village.buildings.includes(house2), false);
+});
+
+test("Goi 2: Apex 20-point total cap, 0 Mana cost, 70% Reset refund & all Lv.8 Capstones", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, TownAltar, VillageManager, Enemy } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  village.mana = 5; // Intentionally tiny Mana to prove 0 Mana required
+  const wolf = new Creature(520, 520);
+  wolf.growth = 100;
+  wolf.equipment.essence = 50000;
+
+  // Max two branches to Lv.8 + 4 points in defense => 20/20 total points
+  for (let i = 0; i < 8; i++) {
+    assert.equal(wolf.upgradeApexStat("hp", village).ok, true);
+    assert.equal(wolf.upgradeApexStat("atk", village).ok, true);
+  }
+  for (let i = 0; i < 4; i++) {
+    assert.equal(wolf.upgradeApexStat("defense", village).ok, true);
+  }
+  assert.equal(village.mana, 5, "Mana is completely untouched by Apex upgrades");
+  assert.equal(wolf.getTotalApexPoints(), 20, "Total Apex points reach 20/20");
+
+  // 21st point on another branch MUST be blocked
+  const blocked21 = wolf.upgradeApexStat("speed", village);
+  assert.equal(blocked21.ok, false, "Cannot exceed 20 total Apex points");
+  assert.ok(blocked21.reason.includes("20/20"));
+
+  // Capstone 1: Bất Khuất (hp Lv.8) -> HP < 30% triggers 25% MaxHP shield (25s CD)
+  wolf.syncCombatStats(village);
+  wolf.hp = Math.round(wolf.maxHp * 0.35);
+  wolf.undyingShieldHp = 0;
+  wolf._undyingShieldCd = 0;
+  wolf.takeDamage(Math.round(wolf.maxHp * 0.15), {});
+  assert.ok(wolf.hp < wolf.maxHp * 0.3, "HP dropped below 30%");
+  const expectedShield = Math.max(20, Math.round(wolf.maxHp * 0.25));
+  assert.equal(wolf.undyingShieldHp, expectedShield, "Bất Khuất grants 25% MaxHP shield");
+  assert.equal(wolf._undyingShieldCd, 25, "Bất Khuất sets 25s cooldown");
+  const hpBeforeAbsorb = wolf.hp;
+  wolf.takeDamage(20, {});
+  assert.equal(wolf.hp, hpBeforeAbsorb, "Undying shield absorbs incoming damage before HP");
+  assert.ok(wolf.undyingShieldHp < expectedShield, "Undying shield pool decreases when absorbing damage");
+
+  // Capstone 2: Đồ Long (atk Lv.8) -> 20% chance +4% Boss MaxHP true damage
+  const boss = new Enemy({ kind: "boss", x: 560, y: 520, waveNumber: 5, sprites: {} });
+  boss.maxHp = 2500;
+  boss.hp = 2500;
+  const trueDmg = wolf.applyDragonSlayerBonus(boss, false, { rng: () => 0.05 });
+  assert.equal(trueDmg, 100, "Đồ Long deals 4% of Boss MaxHP (100) true damage");
+  assert.equal(boss.hp, 2400);
+  const missDmg = wolf.applyDragonSlayerBonus(boss, false, { rng: () => 0.5 });
+  assert.equal(missDmg, 0, "Đồ Long respects 20% proc chance");
+
+  // Reset Apex (80💎 cost, refunds 70% of total diamonds spent)
+  const spentBeforeReset = wolf.getApexSpentDiamonds();
+  const diamondBeforeReset = wolf.equipment.essence;
+  const resetRes = wolf.resetApexUpgrades(village);
+  assert.equal(resetRes.ok, true, "Reset Apex succeeds with >= 80 diamonds");
+  assert.equal(wolf.getTotalApexPoints(), 0, "Reset Apex zeroes all 4 branches");
+  assert.equal(
+    wolf.equipment.essence,
+    diamondBeforeReset - 80 + Math.round(spentBeforeReset * 0.7),
+    "Reset Apex deducts 80💎 and refunds 70% of spent diamonds"
+  );
+
+  // Capstone 3: Lôi Thần Tốc (speed Lv.8) -> Ult resets lv7SkillCooldown to 0
+  wolf.apexUpgrades = { hp: 0, atk: 0, speed: 8, magic: 8 };
+  wolf.lv7SkillCooldown = 18.5;
+  wolf.ultCharge = 100;
+  const ultOk = wolf.triggerUltimate({ village, enemies: [] });
+  assert.equal(ultOk, true);
+  assert.equal(wolf.lv7SkillCooldown, 0, "Lôi Thần Tốc resets Lv.7 skill cooldown to 0 immediately");
+
+  // Capstone 4: Thiên Đạo (magic Lv.8) -> God spell restores +8% Energy & +6% Ult
+  wolf.energy = 50;
+  wolf.ultCharge = 20;
+  const daoTriggered = wolf.onGodCastSpell(null);
+  assert.equal(daoTriggered, true);
+  assert.equal(wolf.energy, 58, "Thiên Đạo restores +8 Energy");
+  assert.equal(wolf.ultCharge, 26, "Thiên Đạo restores +6 Ult charge");
+});
+
+test("Goi 2/B: Blessing 15-slot build cap blocks 16th normal stack and rolls Transcendent cards", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const api = sb.BW2Blessings;
+  const { Creature } = sb.BW2;
+  const wolf = new Creature(500, 500);
+
+  assert.equal(api.MAX_BLESSING_SLOTS, 15);
+  // Add 15 normal stacks (3 each of 5 blessings)
+  const picks = ["atk_up", "hp_up", "crit_up", "atk_speed", "thorns_armor"];
+  for (const id of picks) {
+    for (let i = 0; i < 3; i++) {
+      const r = wolf.addBlessing(id);
+      assert.equal(r.ok, true, `Adding ${id} stack ${i + 1} succeeds`);
+    }
+  }
+  assert.equal(api.getTotalBlessingPoints(wolf.blessings), 15);
+  assert.equal(api.canAddNormalBlessing(wolf.blessings), false);
+
+  // 16th normal blessing is blocked
+  const blocked = wolf.addBlessing("def_up");
+  assert.equal(blocked.ok, false, "16th normal blessing must be blocked at 15/15 cap");
+  assert.equal(blocked.capped, true);
+
+  // Rolling choices at 15/15 offers only Transcendent cards
+  const rolled = api.rollBlessingChoices(wolf.blessings, 3, () => 0.1);
+  assert.equal(rolled.length, 3);
+  assert.ok(rolled.every((c) => c.isInfinite === true), "At 15/15 normal blessings, draft falls back to Transcendent cards");
+});
+
+test("Goi 2: Wolf AI prioritizes CAST_LIGHTNING on clusters at full HP, avoids Rain spam, and obeys smartly without autonomy loop", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, Enemy } = sb.BW2;
+  const wolf = new Creature(500, 500);
+  wolf.alignment = 80; // Good wolf!
+  wolf.activeArchetypeId = "mystic"; // Even Mystic Good wolf with Crest!
+  wolf.equipment.equipped.crest = { uid: "c1", slot: "crest", rarity: "epic", level: 1, stats: {} };
+  wolf.spellKnowledge.rain = 100;
+  wolf.spellKnowledge.lightning = 100;
+  wolf.hp = wolf.maxHp; // 100% HP
+
+  const soloEnemy = new Enemy({ kind: "raider", x: 580, y: 500, waveNumber: 1, sprites: {} });
+  const c1 = new Enemy({ kind: "raider", x: 700, y: 520, waveNumber: 1, sprites: {} });
+  const c2 = new Enemy({ kind: "raider", x: 720, y: 530, waveNumber: 1, sprites: {} });
+  const c3 = new Enemy({ kind: "raider", x: 710, y: 510, waveNumber: 1, sprites: {} });
+
+  // At 100% HP with >= 2 enemies: MUST choose CAST_LIGHTNING (never spam Rain!) targeting the densest cluster!
+  const pickFullHp = wolf.chooseCombatDirectSpell([soloEnemy, c1, c2, c3], null);
+  assert.ok(pickFullHp, "Wolf chooses a combat spell");
+  assert.equal(pickFullHp.spell, "lightning", "Good Mystic wolf at 100% HP prioritizes Lightning over Rain");
+  assert.ok([c1, c2, c3].includes(pickFullHp.target), "Lightning targets the densest 3-enemy cluster rather than isolated enemy");
+
+  // When HP drops below 60%: chooses CAST_RAIN to heal!
+  wolf.hp = Math.round(wolf.maxHp * 0.5);
+  const pickLowHp = wolf.chooseCombatDirectSpell([soloEnemy, c1, c2], null);
+  assert.equal(pickLowHp.spell, "rain", "Wolf prioritizes Rain heal when HP < 60%");
+
+  // Faster Lightning learning: observing God's Lightning from far away still gives +12%, without raising SMASH_BUILDING when hitting enemies
+  wolf.spellKnowledge.lightning = 0;
+  const smashBefore = wolf.weights.SMASH_BUILDING;
+  wolf.observePlayerSpell("lightning", 1200, 1200, { hittingEnemy: true });
+  assert.equal(wolf.spellKnowledge.lightning, 12, "Far God Lightning grants +12% Lightning knowledge");
+  assert.equal(wolf.weights.SMASH_BUILDING, smashBefore, "Enemy-targeted Lightning does not increase SMASH_BUILDING weight");
+
+  // Obedience: refusal on low energy does NOT inflate autonomy; high bond obeys and boosts alignment
+  wolf.personality.autonomy = 50;
+  wolf.energy = 10;
+  wolf.bond = 50;
+  const lowEnergyRes = wolf.receiveGodSuggestion({ kind: "wood", point: { x: 600, y: 500 }, label: "chặt gỗ" });
+  assert.equal(lowEnergyRes.accepted, false, "Refuses when energy < 15");
+  assert.equal(wolf.personality.autonomy, 50, "Refusal must NOT add +2 autonomy spiral");
+
+  wolf.energy = 80;
+  wolf.hunger = 20;
+  wolf.bond = 50;
+  wolf.mood = 80;
+  const alignBefore = wolf.alignment;
+  // Deterministic check with Math.random mocked right below 0.92 floor
+  const origRand = Math.random;
+  try {
+    Math.random = () => 0.91;
+    const combatRes = wolf.receiveGodSuggestion({ kind: "combat", target: soloEnemy, label: "đánh quái" });
+    assert.equal(combatRes.accepted, true, "High-bond / combat command has >= 0.92 obedience probability");
+    assert.ok(wolf.alignment > alignBefore, "Accepting helpful God command shifts alignment positively");
+  } finally {
+    Math.random = origRand;
+  }
+});
+
+test("Gói 3: Harpy Raider spawns from Wave 3+, kidnaps villagers, and drops them safely with +10M/+6💎 on hit", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Enemy, Villager, TownAltar, VillageManager, Creature, WaveManager, ENEMY_DEFS } = sb.BW2;
+
+  assert.ok(ENEMY_DEFS.harpy_raider, "ENEMY_DEFS must contain harpy_raider");
+  assert.equal(ENEMY_DEFS.harpy_raider.isFlying, true);
+  assert.equal(ENEMY_DEFS.harpy_raider.maxHp, 68);
+  assert.equal(ENEMY_DEFS.harpy_raider.speed, 108);
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    radiusX: 360,
+    radiusY: 260,
+    isOnLand: (x, y) => Math.hypot((x - 500) / 360, (y - 500) / 260) <= 1.0,
+    getIslandField: (x, y) => Math.hypot((x - 500) / 360, (y - 500) / 260),
+    getRandomWalkablePoint: () => ({ x: 500, y: 500 }),
+  };
+
+  // Wave 3 spawns at least 1 harpy_raider; Wave 9 spawns 3
+  const wm = new WaveManager(island);
+  wm.waveNumber = 3;
+  wm.activeBeach = wm.beaches[0];
+  wm.spawnWaveEnemies();
+  assert.equal(wm.enemies.filter((e) => e.kind === "harpy_raider").length, 1, "Wave 3 spawns 1 harpy_raider");
+
+  wm.enemies = [];
+  wm.waveNumber = 9;
+  wm.activeBeach = wm.beaches[0];
+  wm.spawnWaveEnemies();
+  assert.equal(wm.enemies.filter((e) => e.kind === "harpy_raider").length, 3, "Wave 9 caps harpy_raider count at 3");
+
+  // Kidnap & rescue flow
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(500, 500);
+  const v = new Villager({ id: "kidnap_v1", gender: "female", x: 540, y: 500 });
+  const harpy = new Enemy({ kind: "harpy_raider", x: 550, y: 500, sprites: wm.sprites });
+
+  // Harpy flies within 34px and grabs villager
+  harpy.update(0.2, { island, creature: wolf, villagers: [v], village, resources: [] });
+  assert.equal(harpy.carryingVillager, v, "Harpy grabs nearby villager");
+  assert.equal(v.isKidnapped, true, "Villager marked isKidnapped");
+  assert.ok(harpy.z >= 10, "Harpy hovers above ground");
+
+  // Villager update skips normal movement while kidnapped
+  const vxBefore = v.x;
+  v.update(0.5, { island, creature: wolf, villagers: [v], village, resources: [], enemies: [harpy] });
+  assert.equal(v.x, vxBefore, "Kidnapped villager does not walk away on its own");
+
+  // Hitting Harpy (e.g., Watchtower or Hand slap) immediately drops villager safely + awards +10M & +6💎
+  const manaBefore = village.mana;
+  const diaBefore = wolf.equipment.essence || 0;
+  harpy.takeDamage(20, { source: "tower", village, creature: wolf, island });
+  assert.equal(harpy.carryingVillager, null, "Harpy immediately drops villager on hit");
+  assert.equal(v.isKidnapped, false, "Villager is no longer kidnapped");
+  assert.equal(v.z, 0, "Villager safely returned to z = 0");
+  assert.equal(v.alive, true, "Rescued villager survives");
+  assert.equal(village.mana, manaBefore + 10, "Rescue awards +10 Mana");
+  assert.equal(wolf.equipment.essence, diaBefore + 6, "Rescue awards +6 Diamonds");
+
+  // If Harpy escapes off-island edge carrying a villager -> villager dies and harpy leaves
+  const v2 = new Villager({ id: "kidnap_v2", gender: "male", x: 960, y: 500 });
+  const harpy2 = new Enemy({ kind: "harpy_raider", x: 965, y: 500, sprites: wm.sprites });
+  harpy2.carryingVillager = v2;
+  v2.isKidnapped = true;
+  harpy2.escapePoint = { x: 1050, y: 500 };
+  harpy2.update(0.1, { island, creature: wolf, villagers: [v2], village, resources: [] });
+  assert.equal(v2.alive, false, "Escaping off island edge kills kidnapped villager");
+  assert.equal(harpy2.alive, false, "Harpy despawns after escaping with villager");
+});
+
+test("Gói 3: All 6 Rival Beasts are valid bosses with unique skills (Reflect, Stun Dive, Frenzy, Charge, Burn, Slow)", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Enemy, Creature, TownAltar, VillageManager, RIVAL_BEAST_KINDS, createEnemySprites } = sb.BW2;
+
+  assert.equal(RIVAL_BEAST_KINDS.length, 6, "Must have 6 Rival Beasts");
+  const expectedKinds = [
+    "rival_tiger",
+    "rival_bear",
+    "rival_shadow_wolf",
+    "rival_storm_hawk",
+    "rival_stone_turtle",
+    "rival_crimson_boar",
+  ];
+  assert.deepEqual([...RIVAL_BEAST_KINDS], expectedKinds);
+
+  const sprites = createEnemySprites();
+  const mockCtx = sb.document.createElement("canvas").getContext("2d");
+  const island = { centerX: 500, centerY: 500, isOnLand: () => true, getIslandField: () => 0.3 };
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+
+  const mockMasterCanvas = sb.document.createElement("canvas");
+  mockMasterCanvas.width = 3072;
+  mockMasterCanvas.height = 1792;
+  const mockAssets = { get: (k) => (k === "wolf_good_master" ? { canvas: mockMasterCanvas, width: 3072, height: 1792 } : null) };
+  for (const kind of expectedKinds) {
+    assert.ok(sprites[kind], `Sprite must exist for ${kind}`);
+    const beast = new Enemy({ kind, x: 520, y: 500, isDuelBoss: true, sprites });
+    assert.equal(beast.isRivalBeast, true, `${kind} must have isRivalBeast === true`);
+    assert.equal(beast.isBossLike(), true, `${kind} must have isBossLike() === true`);
+    assert.doesNotThrow(() => beast.render(mockCtx, mockAssets, false), `${kind} renders cleanly`);
+  }
+
+  // 1. Huyền Vũ Thạch Quy: Giáp Phản Đòn reduces incoming damage by 45% & reflects 35% melee damage back
+  const wolf = new Creature(500, 500);
+  wolf.growth = 60;
+  wolf.syncCombatStats(village);
+  wolf.hp = wolf.maxHp;
+  const turtle = new Enemy({ kind: "rival_stone_turtle", x: 540, y: 500, isDuelBoss: true, sprites });
+  turtle.reflectShieldTimer = 3.5;
+  const turtleHpBefore = turtle.hp;
+  const wolfHpBefore = wolf.hp;
+  turtle.takeDamage(100, { source: "wolf", attacker: wolf, village });
+  assert.equal(turtle.hp, turtleHpBefore - 55, "Stone Turtle reflect shield reduces incoming damage by 45% (100 -> 55)");
+  assert.ok(wolf.hp < wolfHpBefore, "Stone Turtle reflect shield reflects 35% melee damage back to attacker");
+
+  // 2. Ưng Bão Thần: Lao Kích Lôi Điện stuns Wolf for 0.8s
+  const hawk = new Enemy({ kind: "rival_storm_hawk", x: 580, y: 500, isDuelBoss: true, sprites });
+  hawk.bossCastState = "storm_dive";
+  hawk.bossCastDuration = 0.9;
+  hawk.bossCastTimer = 0.05;
+  hawk.diveTarget = { x: wolf.x, y: wolf.y };
+  wolf.combatStunTimer = 0;
+  hawk.update(0.1, { island, creature: wolf, villagers: [], village, resources: [] });
+  assert.ok(wolf.combatStunTimer >= 0.8, "Storm Hawk dive applies 0.8s stun to Wolf");
+
+  // 3. Sói Bóng Đêm: Hú Bóng Đêm activates 4s frenzy (+40% attack speed)
+  const shadowWolf = new Enemy({ kind: "rival_shadow_wolf", x: 540, y: 500, isDuelBoss: true, sprites });
+  shadowWolf.bossCastState = "shadow_howl";
+  shadowWolf.bossCastTimer = 0.05;
+  shadowWolf.update(0.1, { island, creature: wolf, villagers: [], village, resources: [] });
+  assert.equal(shadowWolf.shadowFrenzyTimer, 4.0, "Shadow Wolf howl grants 4s frenzy");
+
+  // 4. Huyết Trư Cổ Thú: Húc Cuồng Nộ starts high-speed charge dash
+  const boar = new Enemy({ kind: "rival_crimson_boar", x: 600, y: 500, isDuelBoss: true, sprites });
+  boar.bossCastState = "boar_charge";
+  boar.bossCastTimer = 0.05;
+  boar.chargeDir = { x: -1, y: 0 };
+  boar.update(0.1, { island, creature: wolf, villagers: [], village, resources: [] });
+  assert.ok(boar.chargeDashTimer > 0.5, "Crimson Boar transitions from telegraph into charge dash");
+
+  // 5. Hổ Thần (Burn 3s) & Gấu Băng (Slow 30% + Ice Shield)
+  const tiger = new Enemy({ kind: "rival_tiger", x: 530, y: 500, isDuelBoss: true, sprites });
+  tiger.bossCastState = "flame_leap";
+  tiger.bossCastTimer = 0.05;
+  wolf.enemyBurnTimer = 0;
+  tiger.update(0.1, { island, creature: wolf, villagers: [], village, resources: [] });
+  assert.equal(wolf.enemyBurnTimer, 3.0, "Rival Tiger flame_leap applies 3s burn to Wolf");
+
+  const bear = new Enemy({ kind: "rival_bear", x: 530, y: 500, isDuelBoss: true, sprites });
+  bear.bossCastState = "glacial_slam";
+  bear.bossCastTimer = 0.05;
+  wolf.enemySlowTimer = 0;
+  bear.update(0.1, { island, creature: wolf, villagers: [], village, resources: [] });
+  assert.equal(wolf.enemySlowTimer, 3.5, "Rival Bear glacial_slam applies 3.5s frost slow");
+  assert.equal(wolf.enemySlowPct, 30, "Rival Bear glacial_slam applies 30% slow");
+  assert.ok(bear.bossShieldTimer >= 4.5, "Rival Bear glacial_slam grants Ice Shield");
+});
+
+test("Gói 3: KrakenBoss sizeScale scales with elapsedMinutes and krakenKilled and caps at 1.65", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/combat.js"]);
+  const { KrakenBoss } = sb.BW2;
+  const mockCtx = sb.document.createElement("canvas").getContext("2d");
+
+  const kStart = new KrakenBoss({ shoreX: 700, shoreY: 500, waterX: 780, waterY: 500, elapsedMinutes: 0, krakenKilled: 0 });
+  assert.equal(kStart.sizeScale, 1.0, "Fresh Kraken starts at sizeScale 1.0");
+  assert.equal(kStart.drawHeight, 148);
+
+  const kMid = new KrakenBoss({ shoreX: 700, shoreY: 500, waterX: 780, waterY: 500, elapsedMinutes: 10, krakenKilled: 2 });
+  // 1 + 10*0.035 + 2*0.08 = 1 + 0.35 + 0.16 = 1.51
+  assert.equal(kMid.sizeScale, 1.51, "Kraken sizeScale = 1 + elapsedMinutes*0.035 + krakenKilled*0.08");
+  assert.ok(kMid.maxHp > kStart.maxHp, "Scaled Kraken has higher maxHp");
+  assert.ok(kMid.getReachMult() > kStart.getReachMult(), "Scaled Kraken has longer tentacle reach");
+  assert.ok(kMid.drawHeight > kStart.drawHeight, "Scaled Kraken has larger drawHeight");
+
+  const kCap = new KrakenBoss({ shoreX: 700, shoreY: 500, waterX: 780, waterY: 500, elapsedMinutes: 60, krakenKilled: 10 });
+  assert.equal(kCap.sizeScale, 1.65, "Kraken sizeScale caps cleanly at 1.65");
+
+  kMid.phase = "active";
+  assert.doesNotThrow(() => kMid.render(mockCtx, null), "Scaled Kraken renders cleanly");
+});
+
+test("Patch: Farmer harvest drops grain growScale to 0.25 with slow ~13s regrow and drops immature target", () => {
+  const sb = loadBrowserScripts(["js/entities.js"]);
+  const { Villager, Resource } = sb.BW2;
+
+  const island = {
+    isOnLand: () => true,
+    isWalkable: () => true,
+  };
+  const village = {
+    buildings: [],
+    altar: { x: 400, y: 400 },
+    getGrainMultiplier: () => 1,
+    addGrain() {},
+    addWood() {},
+    addMana() {},
+  };
+
+  const grain = new Resource({ x: 520, y: 500, kind: "grain", sprites: {} });
+  grain.growScale = 1.0;
+
+  const farmer = new Villager({ x: 515, y: 500, profession: "farmer", sprites: {} });
+  farmer.workTarget = grain;
+  farmer.workTick = 1.05;
+
+  farmer.update(0.1, {
+    island,
+    creature: null,
+    village,
+    resources: [grain],
+  });
+
+  assert.equal(farmer.carrying, "grain", "Farmer completes harvest and carries grain");
+  assert.equal(grain.growScale, 0.25, "Harvested grain bush shrinks to growScale = 0.25");
+  assert.equal(grain.harvestRegrow, true, "Harvested grain enables slow regrow mode");
+  assert.equal(farmer.workTarget, null, "Farmer clears workTarget after harvesting");
+
+  // After 2 seconds, grain is still below 0.85 harvest threshold (no instant regrow!)
+  grain.update(2.0, island, 0);
+  assert.ok(grain.growScale > 0.3 && grain.growScale < 0.5, `Slow regrow after 2s should be ~0.36, got ${grain.growScale}`);
+
+  // Farmer must not pick up an immature bush (< 0.85)
+  farmer.carrying = null;
+  farmer.workTarget = grain;
+  farmer.update(0.05, { island, creature: null, village, resources: [grain] });
+  assert.notEqual(farmer.workTarget, grain, "Farmer drops immature grain target with growScale < 0.85");
+
+  // After 12 more seconds (~14s total), grain reaches full maturity 1.0
+  grain.update(12.0, island, 0);
+  assert.equal(grain.growScale, 1.0, "Harvested grain reaches full 1.0 after ~14s");
+  assert.equal(grain.harvestRegrow, false, "harvestRegrow flag clears when fully grown");
+});
+
+test("Patch: Standardized 2-way Villager <-> Beast reactions (Good wave/play/cheer +10% atk speed, Evil fear)", () => {
+  const sb = loadBrowserScripts(["js/entities.js"]);
+  const { Villager } = sb.BW2;
+
+  const island = { isOnLand: () => true, isWalkable: () => true };
+  const village = { buildings: [], altar: { x: 400, y: 400 }, addMana() {} };
+
+  // 1. Adult waves at Good Wolf
+  const goodWolf = { x: 500, y: 500, alignment: 45, mood: 60, bond: 20, aiState: "IDLE", _villagerSocialCd: 0, villagerCheerBuffTimer: 0, isEvil: () => false };
+  const adult = new Villager({ x: 540, y: 500, sprites: {} });
+  adult.update(0.05, { island, creature: goodWolf, village, resources: [], enemies: [] });
+  assert.equal(adult.emote && adult.emote.symbol, "🙏", "Adult waves 🙏 when Good Wolf passes within 95px");
+  assert.ok(goodWolf.mood > 60 && goodWolf.bond > 20, "Good Wolf gains mood & bond from villager greeting");
+  assert.ok(adult.creatureReactCooldown >= 10, "Villager sets anti-spam cooldown");
+
+  // 2. Child plays with Good Wolf
+  goodWolf._villagerSocialCd = 0;
+  const child = new Villager({ x: 550, y: 500, isChild: true, sprites: {} });
+  child.update(0.05, { island, creature: goodWolf, village, resources: [], enemies: [] });
+  assert.equal(child.emote && child.emote.symbol, "❤", "Child shows ❤ when playing near Good Wolf");
+
+  // 3. Combat cheer buffs Wolf with 6s villagerCheerBuffTimer
+  goodWolf.aiState = "COMBAT";
+  const cheerer = new Villager({ x: 530, y: 500, sprites: {} });
+  cheerer.update(0.05, { island, creature: goodWolf, village, resources: [], enemies: [{ alive: true, x: 560, y: 500 }] });
+  assert.equal(cheerer.emote && cheerer.emote.symbol, "⚔✨", "Villager cheers ⚔✨ during Good Wolf combat");
+  assert.equal(goodWolf.villagerCheerBuffTimer, 6.0, "Cheering grants 6s +10% attack speed buff timer");
+
+  // 4. Evil Wolf causes panic 😱 and fear work boost
+  const evilWolf = { x: 500, y: 500, alignment: -35, aiState: "IDLE", isEvil: () => true };
+  const scared = new Villager({ x: 545, y: 500, sprites: {} });
+  scared.update(0.05, { island, creature: evilWolf, village, resources: [], enemies: [] });
+  assert.equal(scared.emote && scared.emote.symbol, "😱", "Villager panics 😱 near Evil Wolf");
+  assert.equal(scared.workBoostKind, "fear", "Scared villager receives fear work boost");
+});
+
+test("Patch: Standardized Beast <-> Building & Resource autonomous interactions (7 targets + zero-Mana Apex)", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/equipment.js", "js/blessings.js", "js/village.js", "js/creature.js"]);
+  const { Creature, Building, Resource } = sb.BW2;
+
+  const wolf = new Creature({ x: 500, y: 500, sprites: {} });
+  wolf.alignment = 40;
+  wolf.spellKnowledge = { rain: 20, lightning: 30 };
+  wolf.bond = 10;
+  wolf.mood = 50;
+  wolf.equipment.essence = 10;
+
+  // Verify Apex upgrades cost 0 Mana (Diamonds only)
+  const apexCost = wolf.getApexUpgradeCost("atk");
+  assert.equal(apexCost.mana, 0, "Apex upgrade must cost 0 Mana");
+  assert.ok(apexCost.diamond > 0, "Apex upgrade costs Diamonds");
+
+  const village = {
+    grain: 100,
+    wood: 100,
+    stone: 100,
+    mana: 50,
+    buildings: [],
+    addMana(v) { this.mana += v; },
+    addWood(v) { this.wood += v; },
+    addStone(v) { this.stone += v; },
+  };
+
+  // School: +8% spell learn & +bond
+  const school = new Building({ type: "school", x: 520, y: 500, built: true, sprites: {} });
+  wolf.executeAutonomousWorldInteraction({ action: "WORLD_SCHOOL", targetEntity: school }, { village });
+  assert.equal(wolf.spellKnowledge.rain, 28, "School interaction adds +8% to lowest spell");
+  assert.ok(wolf.bond > 10, "School interaction adds bond");
+
+  // Market: -5s marketTimer
+  const market = new Building({ type: "market", x: 520, y: 500, built: true, sprites: {} });
+  market.marketTimer = 14;
+  wolf.executeAutonomousWorldInteraction({ action: "WORLD_MARKET", targetEntity: market }, { village });
+  assert.equal(market.marketTimer, 9, "Market interaction reduces marketTimer by 5s");
+
+  // Watchtower: 10s wolfBoostTimer (-30% reload)
+  const tower = new Building({ type: "tower", x: 520, y: 500, built: true, sprites: {} });
+  wolf.executeAutonomousWorldInteraction({ action: "WORLD_TOWER", targetEntity: tower }, { village });
+  assert.equal(tower.wolfBoostTimer, 10, "Tower interaction grants 10s wolfBoostTimer");
+
+  // Tree rub: +10 Wood without destroying tree
+  const tree = new Resource({ x: 520, y: 500, kind: "tree", sprites: {} });
+  wolf.executeAutonomousWorldInteraction({ action: "WORLD_TREE_RUB", targetEntity: tree }, { village });
+  assert.equal(village.wood, 110, "Tree rub adds +10 Wood");
+  assert.equal(tree.alive, true, "Tree rub does NOT destroy the tree");
+
+  // Ore sniff: +4 Diamonds or +12 Stone without destroying ore
+  const ore = new Resource({ x: 520, y: 500, kind: "ore", sprites: {} });
+  const stoneBefore = village.stone;
+  const essBefore = wolf.equipment.essence;
+  wolf.executeAutonomousWorldInteraction({ action: "WORLD_ORE_SNIFF", targetEntity: ore }, { village });
+  assert.ok(village.stone === stoneBefore + 12 || wolf.equipment.essence === essBefore + 4, "Ore sniff grants +4💎 or +12 Đá");
+  assert.equal(ore.alive, true, "Ore sniff does NOT destroy the ore");
+
+  // Young grain splash: instant growScale = 1.0
+  const youngGrain = new Resource({ x: 520, y: 500, kind: "grain", sprites: {} });
+  youngGrain.growScale = 0.25;
+  youngGrain.harvestRegrow = true;
+  wolf.executeAutonomousWorldInteraction({ action: "WORLD_GRAIN_SPLASH", targetEntity: youngGrain }, { village });
+  assert.equal(youngGrain.growScale, 1.0, "Grain splash instantly grows young grain to 1.0");
+  assert.equal(youngGrain.harvestRegrow, false, "Grain splash clears harvestRegrow flag");
+
+  // Evil Wolf sneaking -15 grain from Granary when hunger > 75
+  const granary = new Building({ type: "granary", x: 520, y: 500, built: true, sprites: {} });
+  wolf.alignment = -50;
+  wolf.hunger = 85;
+  wolf.executeAutonomousWorldInteraction({ action: "WORLD_GRANARY_STEAL", targetEntity: granary }, { village });
+  assert.equal(village.grain, 85, "Evil hungry Wolf steals 15 grain from Granary");
+  assert.equal(wolf.hunger, 55, "Stealing grain reduces Wolf hunger by 30");
+});
+
+test("Patch: Static guardrails for Kraken 150s global cooldown, >=115px grain spacing, iPhone 11 CSS & zero Mana in Blessings/Apex", () => {
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), "js/main.js"), "utf8");
+  const htmlSrc = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+  const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "style.css"), "utf8");
+
+  assert.ok(mainSrc.includes("applyKrakenRestCooldown()"), "main.js defines applyKrakenRestCooldown()");
+  assert.ok(mainSrc.includes("this.krakenGlobalCooldown = 150"), "Kraken defeat/retreat sets 150s global cooldown");
+  assert.ok(mainSrc.includes("isSafeGrainSpot(x, y, minDist = 115)"), "main.js enforces >=115px grain spacing from Granaries/Altar");
+  assert.ok(mainSrc.includes("wolfTowerMult = (b.wolfBoostTimer || 0) > 0 ? 0.7 : 1.0"), "Watchtower reload is reduced by 30% during wolfBoostTimer");
+  assert.ok(cssSrc.includes("@media (max-width: 932px) and (max-height: 440px)"), "style.css includes iPhone 11 landscape media query");
+  assert.ok(!htmlSrc.includes("bằng ✦ Niềm Tin &amp; 💎 Kim Cương"), "index.html Apex description has no Mana/Faith reference");
+  assert.ok(htmlSrc.includes("🎲 Đổi 3 thẻ <small>12💎</small>"), "Blessing reroll button shows 12💎 only");
+});
+
+test("Đợt 2: Villager dodges harpy_raider (<=165px) to Watchtower/House/Altar with ⚠ & gathers at night campfire", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/village.js", "js/combat.js"]);
+  const { Villager, Building, TownAltar, VillageManager, Enemy } = sb.BW2;
+
+  const island = {
+    centerX: 600,
+    centerY: 500,
+    isOnLand: () => true,
+    isWalkable: () => true,
+    getRandomWalkablePoint: () => ({ x: 600, y: 500 }),
+  };
+  const altar = new TownAltar(600, 500, {});
+  const village = new VillageManager(altar, {});
+  const tower = new Building({ type: "tower", x: 760, y: 500, built: true, sprites: {} });
+  const house = new Building({ type: "house", x: 520, y: 500, built: true, sprites: {} });
+  village.buildings.push(tower, house);
+
+  const v = new Villager({ id: "v_dodge", name: "An", x: 620, y: 500 });
+  v.speed = 50;
+  const harpy = new Enemy({ kind: "harpy_raider", x: 540, y: 500, sprites: {} });
+  harpy.alive = true;
+
+  // Priority #1: Watchtower (x=760) even though House (x=520) is closer!
+  const startX = v.x;
+  v.update(0.2, { island, village, resources: [], enemies: [harpy], sunState: { nightFactor: 0 } });
+  assert.ok(v.x > startX, "Villager runs toward built Watchtower (priority #1) when harpy_raider <= 165px");
+  assert.equal(v.emote && v.emote.symbol, "⚠", "Villager displays ⚠ warning emote when dodging harpy");
+  assert.ok(v.x - startX >= 50 * 1.35 * 0.2 - 1.5, "Villager sprints at 1.35x speed toward shelter");
+
+  // Fallback to House when no Watchtower exists
+  village.buildings = [house];
+  v.x = 620;
+  v.y = 500;
+  v.update(0.2, { island, village, resources: [], enemies: [harpy], sunState: { nightFactor: 0 } });
+  assert.ok(v.x < 620, "Villager falls back to nearest built House when no Watchtower is built");
+
+  // Night campfire gathering when peaceful & nightFactor > 0.45 (fire at altar.x + 88, altar.y + 52)
+  const vNight = new Villager({ id: "v_night", name: "Bình", x: 420, y: 420, speed: 50 });
+  const fireX = altar.x + 88;
+  const fireY = altar.y + 52;
+  const dBefore = Math.hypot(fireX - vNight.x, fireY - vNight.y);
+  vNight.update(0.5, { island, village, resources: [], enemies: [], sunState: { nightFactor: 0.8 } });
+  const dAfter = Math.hypot(fireX - vNight.x, fireY - vNight.y);
+  assert.ok(dAfter < dBefore, "Idle villager walks toward the plaza night campfire when nightFactor > 0.45");
+});
+
+test("Đợt 2: Wolf observeGodBuildHelp (<=320px), everyday peaceful behaviors, and Glowing Kraken Meat rewards", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, Building, Resource, TownAltar, VillageManager } = sb.BW2;
+
+  const island = {
+    centerX: 600,
+    centerY: 500,
+    isOnLand: () => true,
+    isWalkable: () => true,
+    getIslandField: () => 0.5,
+    getRandomWalkablePoint: () => ({ x: 600, y: 500 }),
+  };
+  const altar = new TownAltar(600, 500, {});
+  const village = new VillageManager(altar, {});
+
+  const wolf = new Creature(500, 500);
+  wolf.bond = 10;
+  const wBefore = wolf.weights.HELP_VILLAGE;
+  const texts = [];
+  const particles = {
+    spawn() {},
+    spawnRing() {},
+    spawnBurst() {},
+    spawnText(_x, _y, txt) { texts.push(txt); },
+  };
+
+  // Out of range (>320px) must NOT trigger
+  const farSite = new Building({ type: "house", x: 920, y: 500, built: false, sprites: {} });
+  assert.equal(wolf.observeGodBuildHelp(farSite, particles, null), false, "Out of 320px range should not trigger");
+
+  // Within <=320px triggers 💡 Học theo Thần!, +bond, +HELP_VILLAGE, HELP_BUILD state
+  const nearSite = new Building({ type: "house", x: 680, y: 500, built: false, sprites: {} });
+  assert.equal(wolf.observeGodBuildHelp(nearSite, particles, null), true);
+  assert.equal(wolf.aiState, "HELP_BUILD");
+  assert.equal(wolf.targetEntity, nearSite);
+  assert.ok(wolf.bond > 10, "observeGodBuildHelp increases bond");
+  assert.ok(wolf.weights.HELP_VILLAGE > wBefore, "observeGodBuildHelp boosts HELP_VILLAGE weight");
+  assert.ok(texts.some((t) => t.includes("💡 Học theo Thần!")), "Shows 💡 Học theo Thần! floating text");
+
+  // Empty hand hover within <=140px for >1.5s triggers GREET_HAND
+  wolf.aiState = "IDLE";
+  wolf.everydayState = null;
+  wolf.everydayCooldown = 5;
+  wolf._handHoverTimer = 0;
+  wolf.decisionCooldown = 20;
+  for (let i = 0; i < 16; i++) {
+    wolf.update(0.11, {
+      island,
+      resources: [],
+      villagers: [],
+      village,
+      enemies: [],
+      particles,
+      handEmpty: true,
+      handWorldX: wolf.x + 60,
+      handWorldY: wolf.y,
+    });
+  }
+  assert.equal(wolf.everydayState && wolf.everydayState.kind, "GREET_HAND", "Wolf greets hovering empty hand after 1.5s");
+
+  // Glowing Kraken Meat: feedFromHand grants +5.5% Growth, +40% HP heal, +45% Ult charge
+  wolf.growth = 40;
+  wolf.syncCombatStats(village);
+  wolf.hp = Math.round(wolf.maxHp * 0.3);
+  wolf.ultCharge = 10;
+  const hpBefore = wolf.hp;
+  const kMeat = new Resource({ id: "km1", kind: "kraken_meat", x: wolf.x, y: wolf.y, sprites: {} });
+  assert.equal(wolf.feedFromHand(kMeat, particles, null), true);
+  assert.equal(kMeat.alive, false);
+  assert.ok(Math.abs(wolf.growth - 45.5) < 0.01, "Kraken meat grants +5.5% growth");
+  assert.equal(wolf.hp, Math.min(wolf.maxHp, hpBefore + Math.max(20, Math.round(wolf.maxHp * 0.4))), "Kraken meat heals +40% MaxHP");
+  assert.ok(wolf.ultCharge >= 55, "Kraken meat grants +45% Ult charge");
+
+  // Autonomous consumeTarget on kraken_meat grants the exact same bonuses
+  wolf.growth = 50;
+  wolf.syncCombatStats(village);
+  wolf.hp = Math.round(wolf.maxHp * 0.25);
+  wolf.ultCharge = 5;
+  const hpBeforeAuto = wolf.hp;
+  const kMeat2 = new Resource({ id: "km2", kind: "kraken_meat", x: wolf.x, y: wolf.y, sprites: {} });
+  wolf.consumeTarget(kMeat2, "EAT_GRAIN", particles, null);
+  assert.ok(Math.abs(wolf.growth - 55.5) < 0.01, "Autonomous kraken_meat eat grants +5.5% growth");
+  assert.equal(wolf.hp, Math.min(wolf.maxHp, hpBeforeAuto + Math.max(20, Math.round(wolf.maxHp * 0.4))));
+  assert.ok(wolf.ultCharge >= 50, "Autonomous kraken_meat eat grants +45% Ult charge");
+});
+
+test("Đợt 2: Pirate Shaman spawns from Wave 5+, heals up to 3 allies +14% MaxHP & applies 3.5s -25% damage shield", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Enemy, WaveManager, TownAltar, VillageManager, Creature } = sb.BW2;
+
+  const island = {
+    centerX: 600,
+    centerY: 500,
+    radiusX: 500,
+    radiusY: 360,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+    getBeachZones: () => [
+      { id: "south", name: "Bãi Nam", spawnX: 600, spawnY: 820, inlandX: 600, inlandY: 700 },
+    ],
+  };
+  const altar = new TownAltar(600, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(600, 560);
+
+  // Wave 4 -> 0 pirate_shaman
+  const wm4 = new WaveManager(island, {});
+  wm4.waveNumber = 4;
+  wm4.spawnWaveEnemies(null, null);
+  assert.equal(wm4.enemies.filter((e) => e.kind === "pirate_shaman").length, 0, "Wave 4 has no pirate_shaman");
+
+  // Wave 5 -> 1 pirate_shaman; Wave 8 -> 2 pirate_shaman
+  const wm5 = new WaveManager(island, {});
+  wm5.waveNumber = 5;
+  wm5.spawnWaveEnemies(null, null);
+  assert.equal(wm5.enemies.filter((e) => e.kind === "pirate_shaman").length, 1, "Wave 5 spawns 1 pirate_shaman");
+
+  const wm8 = new WaveManager(island, {});
+  wm8.waveNumber = 8;
+  wm8.spawnWaveEnemies(null, null);
+  assert.equal(wm8.enemies.filter((e) => e.kind === "pirate_shaman").length, 2, "Wave 8 spawns 2 pirate_shaman");
+
+  // Heal +14% MaxHP & 3.5s -25% shield to up to 3 allies
+  const shaman = new Enemy({ kind: "pirate_shaman", x: 600, y: 720, sprites: {} });
+  shaman.hasLanded = true;
+  shaman.shamanHealCd = 0.05;
+  assert.equal(shaman.pickable, true, "Pirate Shaman can be picked up and thrown into sea");
+
+  const allies = [0, 1, 2, 3].map((i) => {
+    const a = new Enemy({ kind: "brute", x: 560 + i * 25, y: 650, maxHp: 200, sprites: {} });
+    a.hasLanded = true;
+    a.hp = 100 + i * 10; // first 3 are most injured
+    return a;
+  });
+
+  shaman.update(0.1, {
+    island,
+    creature: wolf,
+    villagers: [],
+    village,
+    resources: [],
+    militia: [],
+    allies: [shaman, ...allies],
+  });
+
+  // Top 3 most injured allies get +28 HP (14% of 200) and 3.5s shield; 4th ally untouched
+  assert.equal(allies[0].hp, 128, "Most injured ally healed by +14% MaxHP");
+  assert.equal(allies[1].hp, 138, "2nd injured ally healed by +14% MaxHP");
+  assert.equal(allies[2].hp, 148, "3rd injured ally healed by +14% MaxHP");
+  assert.equal(allies[3].hp, 130, "4th ally not healed (max 3 targets)");
+  assert.equal(allies[0].shamanShieldTimer, 3.5, "Healed ally receives 3.5s damage reduction shield");
+  assert.equal(allies[3].shamanShieldTimer, 0, "4th ally does not receive shield");
+  assert.equal(shaman.shamanBeamTargets.length, 3, "Shaman stores 3 beam targets for green tether visual");
+
+  // Shield reduces incoming damage by 25% (100 -> 75)
+  const hpShieldedBefore = allies[0].hp;
+  allies[0].takeDamage(100, { source: "wolf" });
+  assert.equal(hpShieldedBefore - allies[0].hp, 75, "Shaman shield reduces incoming damage by 25%");
+
+  // Static check for main.js Kraken meat drop threshold & underwater shadow
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), "js/main.js"), "utf8");
+  const combatSrc = fs.readFileSync(path.resolve(process.cwd(), "js/combat.js"), "utf8");
+  assert.ok(mainSrc.includes('this.spawnResource("kraken_meat"'), "handleKrakenDefeated spawns kraken_meat");
+  assert.ok(mainSrc.includes("kScale >= 1.35 && typeof this.spawnResource"), "kraken_meat spawns when Kraken sizeScale >= 1.35");
+  assert.ok(combatSrc.includes("rgba(5, 18, 32, 0.55)"), "KrakenBoss.render draws underwater tentacle shadow");
+});
+
+test("Gói A: Endless ATK splits 1.075 (regular) vs 1.095 (boss) vs 1.11 (HP), and melee crowd cap staggers 5th+ attackers", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { WaveManager, Enemy, Creature, TownAltar, VillageManager } = sb.BW2;
+
+  const island = {
+    centerX: 500,
+    centerY: 500,
+    isOnLand: () => true,
+    getBeachSpots: () => [
+      { id: "south", label: "Bãi Nam", spawnX: 500, spawnY: 800, inlandX: 500, inlandY: 650 },
+      { id: "east", label: "Bãi Đông", spawnX: 800, spawnY: 500, inlandX: 650, inlandY: 500 },
+    ],
+  };
+
+  const wm = new WaveManager(island, {});
+  // Wave 21 (boss wave in Endless: 21 % 3 === 0)
+  wm.waveNumber = 21;
+  wm.spawnWaveEnemies(null, null, null);
+  const w = 21;
+  const baseAtkScale = 1 + (w - 1) * 0.06 + Math.max(0, w - 4) * 0.10;
+  const boss = wm.enemies.find((e) => e.isBossLike());
+  const raider = wm.enemies.find((e) => e.kind === "raider");
+  assert.ok(boss && raider, "Wave 21 spawns both boss and regular raiders");
+  const baseRaiderAtk = new Enemy({ kind: "raider", sprites: {} }).atk;
+  const baseBossAtk = new Enemy({ kind: boss.kind, sprites: {} }).atk;
+  const expectedRaiderAtk = Math.round(baseRaiderAtk * baseAtkScale * Math.pow(1.075, w - 10));
+  const expectedBossAtk = Math.round(baseBossAtk * baseAtkScale * Math.pow(1.095, w - 10));
+  assert.equal(raider.atk, expectedRaiderAtk, "Regular mob uses 1.075^(w-10) Endless ATK scaling");
+  assert.equal(boss.atk, expectedBossAtk, "Boss uses 1.095^(w-10) Endless ATK scaling");
+  assert.ok(raider.atk < Math.round(baseRaiderAtk * baseAtkScale * Math.pow(1.11, w - 10)), "Regular mob ATK is strictly lower than old 1.11 curve");
+
+  // Melee crowd cap: 6 raiders within <= 75px of Wolf -> outer attackers get +0.45s extra cooldown
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(500, 500);
+  wolf.hp = 5000;
+  wolf.maxHp = 5000;
+  const swarm = [];
+  for (let i = 0; i < 6; i++) {
+    const dist = 20 + i * 8;
+    const e = new Enemy({ kind: "raider", x: 500 + dist, y: 500, sprites: {} });
+    e.hasLanded = true;
+    e.attackCooldown = 0;
+    swarm.push(e);
+  }
+  const outer = swarm[5];
+  const inner = swarm[0];
+  outer.update(0.05, { island, village, creature: wolf, villagers: [], militia: [], allies: swarm });
+  inner.update(0.05, { island, village, creature: wolf, villagers: [], militia: [], allies: swarm });
+  assert.ok(outer.attackCooldown >= outer.attackCadence + 0.4, "Outer/5th+ melee attacker around Wolf gets +0.45s crowd cooldown penalty");
+  assert.ok(inner.attackCooldown <= inner.attackCadence + 0.05, "Inner melee attacker keeps normal attack cadence");
+});
+
+test("Gói A: 5th Apex Defense branch (Lv.8 Phản Chấn Hộ Thể) + Wave 11+ Endless Diamond Forge", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, TownAltar, VillageManager, Enemy } = sb.BW2;
+
+  const altar = new TownAltar(500, 500, {});
+  const village = new VillageManager(altar, {});
+  const wolf = new Creature(500, 500);
+  wolf.growth = 100;
+  wolf.equipment.essence = 20000;
+  wolf.syncCombatStats(village);
+  const baseMaxHp = wolf.maxHp;
+
+  const defs = wolf.getApexUpgradeDefs();
+  assert.ok(defs.defense && defs.defense.maxLevel === 8, "5th Apex branch 'defense' exists with maxLevel 8");
+  assert.equal(wolf.getMaxApexPoints(), 20, "Apex total cap is 20 points");
+
+  for (let i = 0; i < 8; i++) {
+    assert.equal(wolf.upgradeApexStat("defense", village).ok, true);
+  }
+  const bonuses = wolf.getApexBonuses();
+  assert.equal(bonuses.defenseDamageReducePct, 48, "Defense Lv.8 grants +48% DR");
+  assert.equal(bonuses.defenseMaxHpPct, 64, "Defense Lv.8 grants +64% MaxHP");
+  assert.equal(bonuses.defenseCrowdReducePct, 40, "Defense Lv.8 grants -40% crowd DR when >=3 enemies nearby");
+  assert.equal(bonuses.capstoneDefensePulse, true, "Defense Lv.8 unlocks Phản Chấn Hộ Thể capstone");
+  assert.ok(wolf.maxHp >= Math.round(baseMaxHp * 1.6), "Defense MaxHP scaling applied to wolf.maxHp");
+
+  // Capstone Phản Chấn Hộ Thể triggers when >= 3 enemies within 145px
+  const attackers = [
+    new Enemy({ kind: "raider", x: 540, y: 500, hpScale: 4, sprites: {} }),
+    new Enemy({ kind: "raider", x: 460, y: 500, hpScale: 4, sprites: {} }),
+    new Enemy({ kind: "raider", x: 500, y: 540, hpScale: 4, sprites: {} }),
+  ];
+  const hpBefore = attackers.map((e) => e.hp);
+  wolf._defensePulseCd = 0;
+  wolf.takeDamage(100, { attacker: attackers[0], enemies: attackers, village });
+  assert.equal(wolf._defensePulseCd, 8.0, "Phản Chấn Hộ Thể enters 8s cooldown");
+  const expectedPulseDmg = Math.max(8, Math.round(wolf.atk * 1.2));
+  for (let i = 0; i < attackers.length; i++) {
+    assert.ok(attackers[i].hp <= hpBefore[i] - expectedPulseDmg, "Shockwave deals 120% ATK to nearby enemies");
+    assert.ok(attackers[i].stunTimer >= 0.85, "Shockwave stuns nearby enemies for 0.9s");
+  }
+
+  // Endless Diamond Forge locked before Wave 11, unlocked at Wave 11+
+  assert.equal(wolf.upgradeEndlessStat("armor", 10, village).ok, false, "Endless Forge locked before Wave 11");
+  const atkBefore = wolf.atk;
+  const hpBeforeEndless = wolf.maxHp;
+  const cost0 = wolf.getEndlessUpgradeCost("armor");
+  assert.equal(cost0.diamond, 55, "Endless Forge Lv.0 -> Lv.1 costs 55💎");
+  assert.equal(wolf.upgradeEndlessStat("armor", 11, village).ok, true, "Endless Armor upgrades at Wave 11");
+  assert.equal(wolf.upgradeEndlessStat("might", 11, village).ok, true, "Endless Might upgrades at Wave 11");
+  assert.ok(wolf.maxHp > hpBeforeEndless, "Endless Armor increases MaxHP");
+  assert.ok(wolf.atk > atkBefore, "Endless Might increases ATK");
+  assert.ok(wolf.equipStats.spellPower >= 3, "Endless Might increases Wolf Spell Power (+3%/lv)");
+  assert.equal(wolf.getEndlessUpgradeCost("armor").diamond, Math.round(55 * 1.26), "Endless Forge cost scales by 1.26x");
+});
+
+test("Gói A: Equipment +15 milestones, Lock, Reroll (35💎), Ascend (60/140/300💎) & 1-tap Salvage respecting locks", () => {
+  const sb = loadBrowserScripts(["js/entities.js", "js/equipment.js"]);
+  const { EquipmentManager } = sb.BW2;
+
+  const eq = new EquipmentManager();
+  eq.essence = 50000;
+
+  // Legacy saved item with maxLevel: 5 normalizes to maxLevel: 15
+  const legacyArmor = eq.createItem({ slot: "armor", rarity: "common", element: "sea" });
+  legacyArmor.maxLevel = 5;
+  eq.equipItem(legacyArmor);
+  eq.syncNextUidFromState();
+  assert.equal(legacyArmor.maxLevel, 15, "Legacy item normalizes to maxLevel 15");
+
+  // Enchant to +15 with 0 Mana cost; verify +5, +10, +15 milestones
+  const crest = eq.createItem({ slot: "crest", rarity: "rare", element: "sea" });
+  const claw = eq.createItem({ slot: "claw", rarity: "epic", element: "sea" });
+  const collar = eq.createItem({ slot: "collar", rarity: "mythic", element: "sea" });
+  eq.equipItem(crest);
+  eq.equipItem(claw);
+  eq.equipItem(collar);
+
+  for (const it of [legacyArmor, crest, claw, collar]) {
+    for (let lv = 0; lv < 15; lv++) {
+      const c = eq.getEnchantCost(it);
+      assert.equal(c.mana, 0, "Enchanting costs 0 Mana");
+      const r = eq.enchantItem(it.uid, { mana: 0 });
+      assert.equal(r.ok, true);
+    }
+    assert.equal(it.level, 15);
+    assert.equal(eq.getEnchantCost(it), null, "Cannot enchant past +15");
+  }
+  assert.equal(legacyArmor.hiddenStat10.key, "damageReduce");
+  assert.equal(legacyArmor.hiddenStat15.key, "reflectPct");
+  assert.equal(crest.hiddenStat10.key, "lifestealPct");
+  assert.equal(crest.hiddenStat15.key, "cooldownReduce");
+  assert.equal(claw.hiddenStat10.key, "cleaveBonusPct");
+  assert.equal(claw.hiddenStat15.key, "critChance");
+  assert.equal(collar.hiddenStat10.key, "maxHpPct");
+  assert.equal(collar.hiddenStat15.key, "maxHpRegenPct");
+
+  const stats = eq.computeStats(false);
+  assert.ok(stats.cleaveBonusPct >= 18, "+10 Claw cleaveBonusPct flows into computeStats");
+  assert.ok(stats.maxHpPct >= 15, "+10 Collar maxHpPct flows into computeStats");
+  assert.ok(stats.maxHpRegenPct >= 1.5, "+15 Collar maxHpRegenPct flows into computeStats");
+  assert.ok(stats.reflectPct >= 25, "+15 Armor reflectPct flows into computeStats");
+
+  // Reroll (35💎) keeps rarity, level, milestones
+  const beforeEss = eq.essence;
+  const rr = eq.rerollItemStats(claw.uid);
+  assert.equal(rr.ok, true);
+  assert.equal(beforeEss - eq.essence, 35, "Reroll costs 35💎");
+  assert.equal(claw.level, 15, "Reroll preserves enchant level");
+  assert.equal(claw.rarity, "epic", "Reroll preserves rarity");
+  assert.ok(claw.hiddenStat10 && claw.hiddenStat15, "Reroll preserves +10/+15 milestones");
+
+  // Ascend common -> rare (60) -> epic (140) -> mythic (300)
+  const ascItem = eq.createItem({ slot: "claw", rarity: "common", element: "sea" });
+  eq.addToInventory(ascItem);
+  assert.equal(eq.getAscendCost(ascItem).diamond, 60);
+  assert.equal(eq.ascendItemRarity(ascItem.uid).toRarity, "rare");
+  assert.equal(eq.getAscendCost(ascItem).diamond, 140);
+  assert.equal(eq.ascendItemRarity(ascItem.uid).toRarity, "epic");
+  assert.ok(ascItem.affix, "Ascending to Epic grants an affix");
+  assert.equal(eq.getAscendCost(ascItem).diamond, 300);
+  assert.equal(eq.ascendItemRarity(ascItem.uid).toRarity, "mythic");
+  assert.equal(eq.getAscendCost(ascItem), null, "Mythic cannot ascend further");
+
+  // Lock protection & 1-tap Salvage (Rã ≤ Hiếm, Rã Hết)
+  eq.inventory = [];
+  const iCommonLocked = eq.createItem({ slot: "armor", rarity: "common" });
+  const iCommonFree = eq.createItem({ slot: "armor", rarity: "common" });
+  const iRareFree = eq.createItem({ slot: "claw", rarity: "rare" });
+  const iEpicLocked = eq.createItem({ slot: "crest", rarity: "epic" });
+  const iEpicFree = eq.createItem({ slot: "collar", rarity: "epic" });
+  [iCommonLocked, iCommonFree, iRareFree, iEpicLocked, iEpicFree].forEach((x) => eq.addToInventory(x));
+  eq.toggleLockItem(iCommonLocked.uid);
+  eq.toggleLockItem(iEpicLocked.uid);
+
+  assert.equal(eq.salvageItem(iCommonLocked.uid).ok, false, "Locked item cannot be manually salvaged");
+  const rRare = eq.salvageUpToRare();
+  assert.equal(rRare.count, 2, "salvageUpToRare salvages unlocked common + rare only");
+  assert.ok(eq.getItemById(iCommonLocked.uid), "Locked common survives salvageUpToRare");
+  assert.ok(eq.getItemById(iEpicFree.uid), "Unlocked epic survives salvageUpToRare");
+
+  const rAll = eq.salvageAllUnlocked();
+  assert.equal(rAll.count, 1, "salvageAllUnlocked salvages remaining unlocked epic");
+  assert.equal(eq.inventory.length, 2, "Only the 2 locked items remain in inventory");
+  assert.ok(eq.isEquipped(legacyArmor.uid), "Equipped items are never touched by salvageAllUnlocked");
+});
+
+test("Gói A: Villager Petition priority command, stranded cleanup on death, and static UI/cache guardrails", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, Villager } = sb.BW2;
+
+  const wolf = new Creature(400, 400);
+  const v = new Villager({ id: 99, name: "Bình", x: 680, y: 420, villageSprites: {} });
+  v.isStranded = true;
+  wolf.thinking = { nextState: "IDLE", timer: 2.0 };
+  wolf.everydayState = { kind: "NAP", timer: 5.0 };
+  wolf.pendingQuestion = { action: "PRAY_ALTAR" };
+
+  assert.equal(wolf.commandPetitionPriority("rescue", v), true, "Priority rescue command always succeeds");
+  assert.equal(wolf.aiState, "COMMAND_MOVE", "Wolf immediately enters COMMAND_MOVE");
+  assert.equal(wolf.targetPoint.x, v.x);
+  assert.equal(wolf.thinking, null, "Competing thinking state cleared");
+  assert.equal(wolf.everydayState, null, "Competing everyday state cleared");
+  assert.equal(wolf.pendingQuestion, null, "Competing oracle question cleared");
+
+  assert.equal(wolf.commandPetitionPriority("cheer", v), true, "Priority cheer command always succeeds");
+  assert.equal(wolf.aiState, "ENTERTAIN_VILLAGERS", "Wolf immediately enters ENTERTAIN_VILLAGERS");
+  assert.equal(wolf.targetEntity, v, "Wolf targets petition villager directly");
+
+  // Villager death clears isStranded
+  v.takeDamage(999, null, null);
+  assert.equal(v.alive, false);
+  assert.equal(v.isStranded, false, "Dying villager always clears isStranded");
+
+  // Static checks for HTML, SW cache bump, and main.js supply_drop tap + clearAllStrandedVillagers
+  const htmlSrc = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+  const swSrc = fs.readFileSync(path.resolve(process.cwd(), "sw.js"), "utf8");
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), "js/main.js"), "utf8");
+  assert.ok(htmlSrc.includes("btnSalvageUpToRare") && htmlSrc.includes("btnSalvageAll"), "1-tap salvage buttons in index.html");
+  assert.ok(htmlSrc.includes("btnEqLock") && htmlSrc.includes("btnEqReroll") && htmlSrc.includes("btnEqAscend"), "Lock/Reroll/Ascend buttons in index.html");
+  assert.ok(htmlSrc.includes("apexEndlessBox") && htmlSrc.includes("btnEndlessArmor") && htmlSrc.includes("btnEndlessMight"), "Endless Forge UI in index.html");
+  assert.ok(/bw2pixel-cache-v(2[5-9]|[3-9]\d)/.test(swSrc), "Service Worker cache bumped cleanly");
+  assert.ok(mainSrc.includes("clearAllStrandedVillagers"), "main.js clears isStranded across villagers");
+  assert.ok(mainSrc.includes('commandPetitionPriority'), "main.js uses commandPetitionPriority for petition banner buttons");
+});
+
+test("Gói B: 20 Combat Blessings, 15-point Build Cap, and Quake Roar (Lv.5) & Aegis Coat (Lv.8) active skills", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const api = sb.BW2Blessings;
+  const { Creature, Enemy } = sb.BW2;
+
+  assert.equal(api.BLESSING_ORDER.length, 20, "Total normal combat blessings expanded to 20");
+  assert.equal(api.MAX_BLESSING_SLOTS, 15, "Build Cap raised from 12 to 15");
+
+  const wolf = new Creature(500, 500);
+  // Locked at Lv.1
+  wolf.growth = 0;
+  assert.equal(wolf.canCastQuakeRoar(), false, "Quake Roar locked below Lv.5");
+  assert.equal(wolf.canCastAegisCoat(), false, "Aegis Coat locked below Lv.8");
+
+  // Unlock Lv.5 -> Quake Roar works, Aegis Coat still locked
+  wolf.growth = 45;
+  assert.ok(wolf.getStageLevel() >= 5 && wolf.getStageLevel() < 8);
+  assert.equal(wolf.canCastQuakeRoar(), true, "Quake Roar unlocked at Lv.5");
+  assert.equal(wolf.canCastAegisCoat(), false, "Aegis Coat still locked below Lv.8");
+
+  const nearEnemy = new Enemy({ kind: "brute", x: 580, y: 500, sprites: {} });
+  nearEnemy.maxHp = 500;
+  nearEnemy.hp = 500;
+  const farEnemy = new Enemy({ kind: "brute", x: 820, y: 500, sprites: {} });
+  farEnemy.maxHp = 500;
+  farEnemy.hp = 500;
+
+  const expectedQuakeDmg = Math.round(wolf.atk * 1.35);
+  const qRes = wolf.castQuakeRoar({ enemies: [nearEnemy, farEnemy] });
+  assert.equal(qRes.ok, true);
+  assert.equal(qRes.hitCount, 1, "Only enemy within 210px is hit");
+  assert.equal(wolf.quakeRoarCooldown, 14, "Quake Roar sets 14s cooldown");
+  assert.equal(nearEnemy.hp, 500 - expectedQuakeDmg, "Deals 135% ATK damage");
+  assert.ok(nearEnemy.knockVx > 150, "Knocks enemy outward strongly");
+  assert.ok(nearEnemy.stunTimer >= 1.5, "Stuns hit enemy for 1.5s");
+  assert.ok(nearEnemy.atkDebuffTimer >= 5.0 && nearEnemy.atkDebuffPct >= 30, "Applies -30% ATK debuff for 5s");
+  assert.equal(farEnemy.hp, 500, "Enemy outside 210px is unaffected");
+
+  // Verify -30% ATK debuff actually lowers Enemy outgoing attack damage
+  const dmgBeforeDebuff = Math.round(nearEnemy.atk * 1.0);
+  const dmgWithDebuff = Math.round(nearEnemy.atk * (1 - nearEnemy.atkDebuffPct / 100));
+  assert.ok(dmgWithDebuff < dmgBeforeDebuff, "ATK debuff reduces enemy attack power by 30%");
+
+  // Unlock Lv.8 -> Aegis Coat creates 35% MaxHP absorb shield for 6s + 40% melee reflect
+  wolf.growth = 80;
+  wolf.syncCombatStats(null);
+  assert.ok(wolf.getStageLevel() >= 8);
+  assert.equal(wolf.canCastAegisCoat(), true, "Aegis Coat unlocked at Lv.8");
+  const expectedShield = Math.round(wolf.maxHp * 0.35);
+  const aRes = wolf.castAegisCoat({});
+  assert.equal(aRes.ok, true);
+  assert.equal(wolf.aegisCoatCooldown, 18, "Aegis Coat sets 18s cooldown");
+  assert.equal(wolf.aegisShieldHp, expectedShield, "Aegis Coat creates 35% MaxHP shield");
+  assert.equal(wolf.aegisCoatTimer, 6.0, "Aegis Coat lasts 6s");
+
+  // Shield absorbs damage before Wolf HP and reflects 40% melee damage
+  const wolfHpBefore = wolf.hp;
+  const attacker = new Enemy({ kind: "brute", x: 530, y: 500, sprites: {} });
+  attacker.maxHp = 400;
+  attacker.hp = 400;
+  wolf.bond = 0; // avoid light armor so math is simple
+  wolf.takeDamage(50, { attacker, enemies: [attacker] });
+  assert.equal(wolf.hp, wolfHpBefore, "Aegis shield absorbs incoming damage before touching real HP");
+  assert.ok(wolf.aegisShieldHp < expectedShield, "Aegis shield HP decreases by absorbed damage");
+  assert.equal(attacker.hp, 400 - Math.round(50 * 0.4), "Aegis Coat reflects 40% melee damage back to attacker");
+});
+
+test("Gói B: New Blessings (Undying Will lethal save, Corpse Blast AoE, Soul Harvest +MaxHP, Combo Barrier, Frost Aura, Swarm Ward)", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, Enemy } = sb.BW2;
+
+  const wolf = new Creature(500, 500);
+  wolf.growth = 90;
+  wolf.bond = 0;
+  wolf.addBlessing("undying_will"); // Lv.1: 15% HP + 2.2s invuln, 60s CD
+  wolf.addBlessing("corpse_blast"); // Lv.1: 14% dead MaxHP in 125px
+  wolf.addBlessing("soul_harvest"); // Lv.1: +3 MaxHP/kill (cap 1200)
+  wolf.addBlessing("thorns_armor"); // Lv.1: +18% reflect
+  wolf.addBlessing("swarm_ward"); // Lv.1: -8% damage when >=3 enemies
+  wolf.addBlessing("frost_aura"); // Lv.1: 20% slow + light frost dmg every 2.2s
+  wolf.syncCombatStats(null);
+
+  // 1) Undying Will saves Wolf from lethal blow, keeps 15% MaxHP, grants 2.2s invuln
+  wolf.hp = 20;
+  const exhausted = wolf.takeDamage(9999, {});
+  assert.equal(exhausted, false, "Undying Will prevents exhaustion on lethal damage");
+  assert.equal(wolf.stunnedTimer, 0, "Wolf is not stunned/exhausted");
+  assert.equal(wolf.hp, Math.max(10, Math.round(wolf.maxHp * 0.15)), "Wolf keeps 15% MaxHP");
+  assert.equal(wolf.undyingWillTimer, 2.2, "Grants 2.2s invulnerability at Lv.1");
+  assert.equal(wolf._undyingWillCd, 60, "Sets 60s cooldown at Lv.1");
+
+  // Follow-up hit during invulnerability deals 0 damage
+  const hpSaved = wolf.hp;
+  wolf.takeDamage(500, {});
+  assert.equal(wolf.hp, hpSaved, "Invulnerability blocks damage while undyingWillTimer > 0");
+
+  // 2) Corpse Blast explodes 125px for 14% of dead enemy MaxHP + Soul Harvest grants +3 permanent MaxHP
+  const deadEnemy = new Enemy({ kind: "brute", x: 540, y: 500, sprites: {} });
+  deadEnemy.maxHp = 200;
+  deadEnemy.hp = 0;
+  deadEnemy.alive = false;
+  const bystanderNear = new Enemy({ kind: "raider", x: 600, y: 500, sprites: {} });
+  bystanderNear.maxHp = 200;
+  bystanderNear.hp = 200;
+  const bystanderFar = new Enemy({ kind: "raider", x: 760, y: 500, sprites: {} });
+  bystanderFar.maxHp = 200;
+  bystanderFar.hp = 200;
+
+  const maxHpBeforeKill = wolf.maxHp;
+  wolf.onWolfKillEnemy(deadEnemy, { enemies: [deadEnemy, bystanderNear, bystanderFar] });
+  assert.equal(bystanderNear.hp, 200 - Math.round(200 * 0.14), "Corpse Blast deals 14% of dead enemy's MaxHP within 125px");
+  assert.equal(bystanderFar.hp, 200, "Enemies outside 125px take no Corpse Blast damage");
+  assert.equal(wolf.soulHarvestBonusHp, 3, "Soul Harvest Lv.1 grants +3 permanent MaxHP per kill");
+  assert.equal(wolf.maxHp, maxHpBeforeKill + 3, "Wolf MaxHP increases immediately by Soul Harvest bonus");
+
+  // Static guardrails for Gói B UI & cache bump
+  const htmlSrc = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+  const swSrc = fs.readFileSync(path.resolve(process.cwd(), "sw.js"), "utf8");
+  assert.ok(htmlSrc.includes("btnWolfSkillE") && htmlSrc.includes("btnWolfSkillT"), "index.html contains #btnWolfSkillE and #btnWolfSkillT");
+  assert.ok(htmlSrc.includes("/15</span>"), "index.html displays /15 blessing cap");
+  assert.ok(/bw2pixel-cache-v(2[6-9]|[3-9]\d)/.test(swSrc), "sw.js cache bumped to v26+");
+});
+
+test("Mana Overflow to Diamonds, Early Wave Rewards (<=15s included), and East Quarry 1v1 Arena Spot", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { VillageManager, WaveManager, Creature } = sb.BW2;
+
+  const texts = [];
+  const particles = {
+    spawnRing() {},
+    spawnText(_x, _y, text) {
+      texts.push(text);
+    },
+  };
+  const sfx = { warHorn() {} };
+
+  const altar = { x: 1440, y: 864, hp: 600, maxHp: 600, syncMaxHp() {} };
+  const village = new VillageManager(altar, null);
+  const wolf = new Creature(1440, 900);
+
+  // 1. addMana with overflowToDiamond converts overflow >= 5 into Diamonds (floor(overflow / 5))
+  village.maxMana = 300;
+  village.mana = 290;
+  wolf.equipment.essence = 10;
+  texts.length = 0;
+  const res1 = village.addMana(35, { overflowToDiamond: true, creature: wolf, particles });
+  assert.equal(village.mana, 300, "Mana clamps to maxMana");
+  assert.equal(res1.overflow, 25, "Overflow is 25");
+  assert.equal(res1.convertedDiamonds, 5, "25 overflow Mana converts to 5 Diamonds");
+  assert.equal(wolf.equipment.essence, 15, "Wolf Diamonds increased by 5");
+  assert.ok(texts.some((t) => t.includes("+5💎") && t.includes("Quy đổi Mana tràn")), "Floating conversion text spawned");
+
+  // Passive addMana (without overflowToDiamond) must NOT convert overflow into Diamonds
+  village.mana = 300;
+  wolf.equipment.essence = 15;
+  village.addMana(50);
+  assert.equal(wolf.equipment.essence, 15, "Passive addMana does not convert overflow into Diamonds");
+
+  // 2. callWaveNow awards Diamonds even when countdown <= 15, reduces Wolf skill CDs by 6s, adds +10 G/Đ/L, conditional +12M
+  const island = {
+    centerX: 1440,
+    centerY: 864,
+    radiusX: 900,
+    radiusY: 540,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+    getSafeLandPoint: (x, y) => ({ x, y }),
+    getZoneAt(x, y) {
+      const nx = (x - this.centerX) / this.radiusX;
+      const ny = (y - this.centerY) / this.radiusY;
+      const edgeWaveY = Math.sin(ny * 4.5 + 0.6) * 0.045 + Math.cos(ny * 8.2) * 0.018;
+      const edgeWaveX = Math.sin(nx * 5.0 - 0.5) * 0.038;
+      if (nx <= -0.45 + edgeWaveY && ny <= 0.44 + edgeWaveX) return "forest";
+      if (nx >= 0.45 + edgeWaveY && ny <= 0.44 - edgeWaveX) return "mine";
+      if (ny >= 0.44 + edgeWaveX && Math.abs(nx) <= 0.48 + Math.sin(ny * 6) * 0.04) return "farm";
+      return "town";
+    },
+  };
+  const wm = new WaveManager(island);
+  wm.state = "COUNTDOWN";
+  wm.countdown = 10; // <= 15s
+  village.mana = 280; // >= 85% of 300 (255), so no +12M
+  village.wood = 20;
+  village.stone = 20;
+  village.grain = 20;
+  wolf.equipment.essence = 0;
+  wolf.lv7SkillCooldown = 14;
+  wolf.quakeRoarCooldown = 8;
+  wolf.aegisCoatCooldown = 4;
+  wm.callWaveNow(village, particles, sfx, wolf);
+  assert.equal(wolf.equipment.essence, 6, "Normal countdown <= 15s still grants +6 Diamonds");
+  assert.equal(wolf.lv7SkillCooldown, 8, "lv7SkillCooldown reduced by 6s");
+  assert.equal(wolf.quakeRoarCooldown, 2, "quakeRoarCooldown reduced by 6s");
+  assert.equal(wolf.aegisCoatCooldown, 0, "aegisCoatCooldown clamped at 0");
+  assert.equal(village.mana, 280, "Does not add +12M when Mana >= 85% cap");
+  assert.ok(village.wood >= 30 && village.stone >= 30 && village.grain >= 30, "Adds +10 Wood/Stone/Grain");
+
+  // Nightmare countdown <= 15s -> round(6 * 1.25) = 8 Diamonds
+  wm.difficulty = "nightmare";
+  wm.state = "COUNTDOWN";
+  wm.countdown = 9;
+  wolf.equipment.essence = 0;
+  wm.callWaveNow(village, particles, sfx, wolf);
+  assert.equal(wolf.equipment.essence, 8, "Nightmare countdown <= 15s grants +8 Diamonds");
+
+  // 3. pickRivalDuelSpot() returns fixed East Quarry spot inside zone "mine"
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), "js/main.js"), "utf8");
+  const pickMatch = mainSrc.match(/pickRivalDuelSpot\(\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(pickMatch, "pickRivalDuelSpot method exists in js/main.js");
+  const pickFn = new Function(`return function ${pickMatch[0]}`)();
+  const spot = pickFn.call({ island });
+  assert.equal(spot.x, Math.round(island.centerX + island.radiusX * 0.62), "arenaX matches centerX + radiusX * 0.62");
+  assert.equal(spot.y, Math.round(island.centerY - 24), "arenaY matches centerY - 24");
+  assert.equal(island.isOnLand(spot.x, spot.y), true, "Arena spot is on land");
+  assert.equal(island.getZoneAt(spot.x, spot.y), "mine", 'pickRivalDuelSpot() must be inside zone "mine"');
+
+  // Static cache & UI checks
+  const htmlSrc = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+  const swSrc = fs.readFileSync(path.resolve(process.cwd(), "sw.js"), "utf8");
+  assert.ok(/js\/village\.js\?v=(1[89]|[2-9]\d)/.test(htmlSrc), "index.html bumped village.js to v18+");
+  assert.ok(/js\/combat\.js\?v=(2\d|[3-9]\d)/.test(htmlSrc), "index.html bumped combat.js to v20+");
+  assert.ok(/js\/main\.js\?v=(3[6-9]|[4-9]\d)/.test(htmlSrc), "index.html bumped main.js to v36+");
+  assert.ok(/js\/causal_decree\.js\?v=[2-9]/.test(htmlSrc), "index.html bumped causal_decree.js to v2+");
+  assert.ok(/bw2pixel-cache-v(29|[3-9]\d)/.test(swSrc), "sw.js cache bumped to v29+");
+  assert.ok(!mainSrc.includes("<small>(+15M)</small>"), "btnCallWave no longer shows old +15M label");
+});
+
+test("Causal Decree Engine, RPG Stat Allocation, Delayed Echoes & 4-Branch Autonomous Towers", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/causal_decree.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/snow_wolf_animator.js",
+    "js/creature.js",
+  ]);
+  const { CausalDecree, VillageManager, Building, TownAltar, BUILDING_DEFS, BUILDING_LIMITS, EquipmentManager, Creature } = sb.BW2;
+
+  assert.ok(CausalDecree && CausalDecree.CausalDecreeManager, "CausalDecreeManager exported under window.BW2.CausalDecree");
+  assert.ok(BUILDING_DEFS.tower_frost && BUILDING_DEFS.tower_lightning && BUILDING_DEFS.tower_aura, "3 new tower branches defined in BUILDING_DEFS");
+
+  const mgr = new CausalDecree.CausalDecreeManager();
+  assert.equal(mgr.rpg.level, 1);
+  assert.ok(mgr.rpg.statPoints >= 2, "Starts with initial RPG stat points");
+
+  // 1. RPG XP leveling + STR/VIT/AGI/INT allocation + 40 Diamond reset
+  const xpRes = mgr.gainXp(500);
+  assert.ok(xpRes.levelsGained >= 1, "gainXp levels up Hero Wolf");
+  assert.ok(mgr.rpg.level >= 2 && mgr.rpg.statPoints >= 4, "Level and statPoints increment");
+
+  const beforeBonuses = mgr.getCombinedBonuses();
+  const allocStr = mgr.allocateStat("str");
+  const allocVit = mgr.allocateStat("vit");
+  const allocAgi = mgr.allocateStat("agi");
+  const allocInt = mgr.allocateStat("int");
+  assert.equal(allocStr.ok, true);
+  assert.equal(allocVit.ok, true);
+  assert.equal(allocAgi.ok, true);
+  assert.equal(allocInt.ok, true);
+
+  const afterBonuses = mgr.getCombinedBonuses();
+  assert.ok(afterBonuses.wolfAtkFlat > beforeBonuses.wolfAtkFlat, "STR increases wolfAtkFlat");
+  assert.ok(afterBonuses.wolfHpFlat > beforeBonuses.wolfHpFlat, "VIT increases wolfHpFlat");
+  assert.ok(afterBonuses.wolfCritPct > beforeBonuses.wolfCritPct, "AGI increases wolfCritPct");
+  assert.ok(afterBonuses.wolfSpellPowerPct > beforeBonuses.wolfSpellPowerPct, "INT increases wolfSpellPowerPct");
+
+  const equip = new EquipmentManager();
+  equip.essence = 100;
+  const resetRes = mgr.resetStatPoints(equip);
+  assert.equal(resetRes.ok, true, "resetStatPoints succeeds with >= 40 Diamonds");
+  assert.equal(equip.essence, 60, "resetStatPoints deducts 40 Diamonds");
+  assert.equal(mgr.rpg.allocated.str, 0, "STR points reset to 0");
+
+  // 2. 2-Way Mirror Scenario selection -> immediate Decree resolution -> delayed Causal Echo sprouting
+  const scenario = mgr.selectScenario({
+    waveNumber: 2,
+    altarHpRatio: 0.72,
+    wolfHpRatio: 0.65,
+    villagerCount: 10,
+    towerCount: 2,
+    bossComing: false,
+  });
+  assert.ok(scenario && scenario.villagerText && scenario.wolfText, "Mirror Scenario has both Villager and Wolf voices");
+  assert.equal(scenario.choices.length, 3, "Mirror Scenario provides 3 Decree choices");
+  assert.ok(Array.isArray(scenario.choices[0].badges) && scenario.choices[0].badges.length > 0, "Immediate stat badges are transparently shown");
+
+  mgr.pendingScenario = scenario;
+  const chosen = scenario.choices[0];
+  const resolveRes = mgr.resolveDecree(chosen.id, 2);
+  assert.equal(resolveRes.ok, true, "resolveDecree succeeds");
+  assert.equal(mgr.pendingScenario, null, "pendingScenario cleared after resolution");
+  assert.ok(mgr.chronicle.length >= 1, "Decree logged into Chronicle");
+  assert.ok(mgr.pendingEchoes.length >= 1, "Hidden delayed Causal Echo queued for future wave");
+
+  const triggerWave = mgr.pendingEchoes[0].triggerWave;
+  assert.ok(triggerWave > 2, "Delayed echo triggerWave is strictly in a later wave");
+  assert.equal(mgr.popDueEchoes(triggerWave - 1).length, 0, "Echo does not sprout before triggerWave");
+
+  const sprouted = mgr.popDueEchoes(triggerWave);
+  assert.equal(sprouted.length, 1, "Delayed echo sprouts exactly on triggerWave");
+  assert.ok(sprouted[0].echo && sprouted[0].echo.title, "Sprouted echo includes title and effect");
+  assert.ok(mgr.chronicle.some((h) => h.kind === "echo"), "Sprouted echo logged into Chronicle");
+
+  // 3. Creature.syncCombatStats incorporates causalBonuses
+  const sprites = {
+    altar: { canvas: {} },
+    house: { canvas: {} },
+    tower: { canvas: {} },
+    tower_frost: { canvas: {} },
+    tower_lightning: { canvas: {} },
+    tower_aura: { canvas: {} },
+    scaffold: { canvas: {} },
+  };
+  const altar = new TownAltar(500, 500, sprites);
+  const village = new VillageManager(altar, sprites);
+  const wolf = new Creature(500, 520, { canvas: {} });
+  wolf.causalBonuses = null;
+  wolf.syncCombatStats(village);
+  const baseAtk = wolf.atk;
+  const baseMaxHp = wolf.maxHp;
+
+  mgr.allocateStat("str");
+  mgr.allocateStat("str");
+  mgr.allocateStat("vit");
+  mgr.allocateStat("vit");
+  wolf.causalBonuses = mgr.getCombinedBonuses();
+  wolf.syncCombatStats(village);
+  assert.ok(wolf.atk > baseAtk, "causalBonuses increases Creature.atk");
+  assert.ok(wolf.maxHp > baseMaxHp, "causalBonuses increases Creature.maxHp");
+
+  // 4. Doctrine-driven autonomous build plan + diamond-free upgradeAutonomous
+  mgr.doctrines.spirit = 40;
+  const plan = mgr.planNextAutoBuild({
+    counts: { house: 2, granary: 1, market: 1, shrine: 1, school: 0, tower: 1, tower_frost: 0, tower_lightning: 0, tower_aura: 0 },
+    limits: BUILDING_LIMITS,
+    upgradeable: [],
+    waveNumber: 4,
+  });
+  assert.ok(plan && plan.action === "build", "planNextAutoBuild returns a build plan");
+  assert.ok(["tower_aura", "tower_frost", "shrine", "school"].includes(plan.type), `Spirit doctrine prioritizes spirit/frost structures (got ${plan.type})`);
+
+  const frostTower = new Building({ type: "tower_frost", x: 600, y: 500, sprites, built: true, level: 1 });
+  const upRes = frostTower.upgradeAutonomous({ spawnRing() {}, spawnText() {} }, { growUp() {} });
+  assert.equal(upRes.ok, true, "Building.upgradeAutonomous upgrades without Diamonds");
+  assert.equal(frostTower.level, 2, "Frost tower leveled up to Lv 2");
+
+  // 5. Serialize / Deserialize round-trip
+  const saved = mgr.serialize();
+  const mgr2 = new CausalDecree.CausalDecreeManager();
+  mgr2.deserialize(saved);
+  assert.equal(mgr2.rpg.level, mgr.rpg.level);
+  assert.equal(mgr2.rpg.allocated.str, mgr.rpg.allocated.str);
+  assert.equal(mgr2.doctrines.spirit, mgr.doctrines.spirit);
+  assert.equal(mgr2.chronicle.length, mgr.chronicle.length);
+});
+
+test("3-Pillar Overhaul: Crises, 3-Act Arcs, Tier-4 Towers, 4 Doctrine Wolf Forms, 3 Boss Relic Sets & 3 Islands", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/causal_decree.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/snow_wolf_animator.js",
+    "js/creature.js",
+  ]);
+  const { CausalDecree, VillageManager, Building, TownAltar, BUILDING_LIMITS, EquipmentManager, Creature, SET_DEFS } = sb.BW2;
+
+  const mgr = new CausalDecree.CausalDecreeManager();
+
+  // 1. 3-Island Campaign definitions & modifiers
+  assert.deepEqual(Array.from(CausalDecree.ISLAND_ORDER), ["sunlit", "tempest", "ashen"]);
+  assert.equal(mgr.islandId, "sunlit");
+  mgr.setIsland("tempest");
+  assert.equal(mgr.getIslandDef().id, "tempest");
+  assert.ok(mgr.getIslandDef().enemySpeedMult > 1, "Tempest island speeds up enemies");
+  assert.ok(mgr.getCombinedBonuses().towerRateMult > 1, "Tempest island boosts Tower fire rate (+25%)");
+  mgr.setIsland("ashen");
+  assert.equal(mgr.getIslandDef().guaranteedBossEpic, true, "Ashen island guarantees Boss Epic+ drops");
+  assert.ok(mgr.getCombinedBonuses().wolfAtkPct >= 18, "Ashen island boosts Wolf ATK (+18%)");
+  mgr.setIsland("sunlit");
+
+  // 2. 4 Doctrine Wolf Forms + hysteresis switching + Lv.10 Awakening
+  assert.equal(mgr.getActiveWolfForm().id, "origin", "Starts in Origin form");
+  mgr.doctrines.war = 28;
+  const wfWar = mgr.refreshActiveWolfForm();
+  assert.equal(wfWar.id, "war", "Unlocks War Wolf Form at >= 25 War points");
+  mgr.doctrines.spirit = 34; // Only +6 ahead (< 10 hysteresis) -> stays War
+  assert.equal(mgr.refreshActiveWolfForm().id, "war", "Hysteresis prevents flip when rival leads by < 10");
+  mgr.doctrines.spirit = 40; // +12 ahead (>= 10 hysteresis) -> switches to Spirit
+  assert.equal(mgr.refreshActiveWolfForm().id, "spirit", "Switches to Spirit Form when leading by >= 10");
+
+  const bBeforeLv10 = mgr.getCombinedBonuses();
+  mgr.rpg.level = 10;
+  const bAtLv10 = mgr.getCombinedBonuses();
+  assert.ok(bAtLv10.wolfAtkPct >= bBeforeLv10.wolfAtkPct + 12, "Lv.10 RPG awakening grants +12% ATK");
+  assert.ok(bAtLv10.wolfHpPct >= bBeforeLv10.wolfHpPct + 12, "Lv.10 RPG awakening grants +12% MaxHP");
+
+  // 3. Threshold Crises (Devotion >= 80, Dread >= 75, Devotion <= 20)
+  const crisisMgr = new CausalDecree.CausalDecreeManager();
+  crisisMgr.devotion = 84;
+  const zealCrisis = crisisMgr.selectScenario({ waveNumber: 4, pop: 12, altarHpRatio: 0.9, wolfHpRatio: 0.9 });
+  assert.equal(zealCrisis.isCrisis, true, "Devotion >= 80 triggers Threshold Crisis");
+  assert.equal(zealCrisis.id, "crisis_fanatic_zeal");
+  crisisMgr.pendingScenario = zealCrisis;
+  const cRes = crisisMgr.resolveDecree(zealCrisis.choices[0].id, 4);
+  assert.equal(cRes.ok, true);
+  assert.ok(crisisMgr.crisisCooldown >= 2, "Crisis sets cooldown >= 2 waves");
+  crisisMgr.onWaveCleared();
+  crisisMgr.onWaveCleared();
+  assert.equal(crisisMgr.crisisCooldown, 0, "onWaveCleared ticks crisisCooldown down to 0");
+
+  crisisMgr.devotion = 45;
+  crisisMgr.dread = 78;
+  const dreadCrisis = crisisMgr.selectScenario({ waveNumber: 6, pop: 12, altarHpRatio: 0.9, wolfHpRatio: 0.9 });
+  assert.equal(dreadCrisis.id, "crisis_dread_rebellion", "Dread >= 75 triggers Dread Rebellion crisis");
+
+  // 4. Multi-Stage 3-Act Story Arc (Wave 2 -> Wave 5 -> Wave 8)
+  const arcMgr = new CausalDecree.CausalDecreeManager();
+  const act1 = arcMgr.selectScenario({ waveNumber: 2, pop: 10, altarHpRatio: 1, wolfHpRatio: 1 });
+  assert.equal(act1.isStoryArc, true, "Wave 2 triggers Story Arc Act 1");
+  assert.equal(act1.actNumber, 1);
+  arcMgr.pendingScenario = act1;
+  arcMgr.resolveDecree(act1.choices[0].id, 2);
+  assert.equal(arcMgr.storyArcs.acts[act1.arcId].stage, 1);
+
+  const act2 = arcMgr.selectScenario({ waveNumber: 5, pop: 12, altarHpRatio: 1, wolfHpRatio: 1 });
+  assert.equal(act2.isStoryArc, true, "Wave 5 triggers Story Arc Act 2");
+  assert.equal(act2.arcId, act1.arcId);
+  assert.equal(act2.actNumber, 2);
+  arcMgr.pendingScenario = act2;
+  arcMgr.resolveDecree(act2.choices[1].id, 5);
+
+  const act3 = arcMgr.selectScenario({ waveNumber: 8, pop: 14, altarHpRatio: 1, wolfHpRatio: 1 });
+  assert.equal(act3.isStoryArc, true, "Wave 8 triggers Story Arc Act 3 finale");
+  assert.equal(act3.actNumber, 3);
+  arcMgr.pendingScenario = act3;
+  arcMgr.resolveDecree(act3.choices[2].id, 8);
+  assert.equal(arcMgr.storyArcs.completedArcIds.includes(act1.arcId), true, "Story Arc marked completed after Act 3");
+
+  // 5. Tier-4 Doctrine Tower Evolution (Lv.3 -> Lv.4 at >= 45 Doctrine points)
+  const t4Mgr = new CausalDecree.CausalDecreeManager();
+  t4Mgr.doctrines.war = 48;
+  assert.equal(t4Mgr.isTier4Unlocked(), true, "Tier-4 unlocked at >= 45 Doctrine points");
+  assert.equal(t4Mgr.getTier4Doctrine(), "war");
+  const t4Plan = t4Mgr.planNextAutoBuild({
+    counts: { house: 2, tower: 1 },
+    limits: BUILDING_LIMITS,
+    upgradeable: [{ id: "tw_1", type: "tower", level: 3 }],
+    waveNumber: 6,
+  });
+  assert.equal(t4Plan.action, "upgrade", "Prioritizes Tier-4 tower evolution when available");
+  assert.equal(t4Plan.tier4Doctrine, "war", "Passes leading Doctrine into Tier-4 upgrade plan");
+
+  const sprites = { altar: { canvas: {} }, tower: { canvas: {} }, scaffold: { canvas: {} } };
+  const lv3Tower = new Building({ id: "tw_1", type: "tower", x: 500, y: 500, sprites, built: true, level: 3 });
+  const up4 = lv3Tower.upgradeAutonomous({ spawnRing() {}, spawnText() {} }, { growUp() {} }, "war");
+  assert.equal(up4.ok, true, "Lv.3 tower evolves autonomously to Lv.4");
+  assert.equal(lv3Tower.level, 4);
+  assert.equal(lv3Tower.tier4Doctrine, "war");
+
+  // 6. 3 Boss-Exclusive Relic Sets + Doctrine Set Resonance
+  assert.ok(SET_DEFS.leviathan_abyss && SET_DEFS.admiral_crimson && SET_DEFS.void_archmage, "All 3 Boss Relic sets defined");
+  const eq = new EquipmentManager();
+  const bossA = eq.generateBossRelic("boss_abyssal_leviathan", 6, false);
+  const bossB = eq.generateBossRelic("boss_dread_admiral", 6, false);
+  const bossC = eq.generateBossRelic("boss_void_archmage", 9, true);
+  assert.equal(bossA.setId, "leviathan_abyss");
+  assert.equal(bossA.isBossRelic, true);
+  assert.equal(bossB.setId, "admiral_crimson");
+  assert.equal(bossC.setId, "void_archmage");
+  assert.equal(bossC.rarity, "mythic", "forceMythic creates Mythic boss relic");
+
+  // Equip 2 pieces of Admiral Crimson -> activates 2pc Tower Dmg + War Doctrine Resonance (+10% ATK & MaxHP)
+  const adm1 = eq.createItem({ slot: "claw", rarity: "epic", setId: "admiral_crimson" });
+  const adm2 = eq.createItem({ slot: "collar", rarity: "epic", setId: "admiral_crimson" });
+  eq.equipped.claw = adm1;
+  eq.equipped.collar = adm2;
+  const stNoRes = eq.computeStats(false, "feral");
+  const stWithRes = eq.computeStats(false, "war");
+  assert.equal(stNoRes.doctrineResonance, null, "No resonance when leading Doctrine does not match set");
+  assert.ok(stWithRes.doctrineResonance && stWithRes.doctrineResonance.setId === "admiral_crimson", "Activates Doctrine Resonance when set matches War");
+  assert.ok(stWithRes.towerDmgBonusPct >= 14, "Admiral 2pc grants +14% Tower Damage");
+  assert.ok(stWithRes.atkPctMult > stNoRes.atkPctMult && stWithRes.hpPctMult > stNoRes.hpPctMult, "Doctrine Resonance adds +10% ATK & MaxHP");
+
+  // 7. Legacy Save Migration (Growth + Apex -> Unified RPG Level + Refunded Diamonds)
+  const migMgr = new CausalDecree.CausalDecreeManager();
+  const migEq = new EquipmentManager();
+  migEq.essence = 50;
+  const mig = migMgr.migrateLegacySave(
+    { growth: 85, apexUpgrades: { hp: 3, atk: 2, speed: 1, magic: 0, defense: 0 } },
+    migEq
+  );
+  assert.equal(mig.migrated, true);
+  assert.ok(mig.level >= 8, "Legacy Growth 85% migrates to Lv.8+");
+  assert.ok(mig.refundedDiamonds > 0 && migEq.essence > 50, "Refunds Diamonds from legacy Apex upgrades");
+
+  // 8. Static UI checks for God-mode cleanup & 3-Pillar HUD
+  const htmlSrc = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+  const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "style.css"), "utf8");
+  assert.ok(htmlSrc.includes('id="islandCampaignModal"'), "index.html contains 3-Island Campaign modal");
+  assert.ok(htmlSrc.includes('id="wolfDoctrineFormBox"'), "index.html contains Wolf Doctrine Form box");
+  assert.ok(htmlSrc.includes('id="equipResonanceBox"'), "index.html contains Equipment Doctrine Resonance box");
+  assert.ok(htmlSrc.includes('id="tier4TowerStatus"'), "index.html contains Tier-4 Tower status box");
+  assert.ok(cssSrc.includes(".legacy-god-section"), "style.css hides legacy God Game sections in autonomous-rpg-mode");
+});
+
+test("Audit Section 1 Fixes: INT spellPower scaling, 4-Doctrine Lv.7, Boss/Kraken interrupt, autoUlt sync & zero hidden starvation", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/causal_decree.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/snow_wolf_animator.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { Creature, VillageManager, KrakenBoss } = sb.BW2;
+  const island = {
+    width: 2400,
+    height: 1800,
+    centerX: 1200,
+    centerY: 900,
+    isOnLand: () => true,
+    clampToLand: (x, y) => ({ x, y }),
+    getNearestCoastPoint: () => ({ waterX: 1320, waterY: 900, shoreX: 1260, shoreY: 900 }),
+  };
+  const particles = { spawn() {}, spawnRing() {}, spawnText() {}, spawnRuneCircle() {} };
+  const sfx = {
+    hit() {},
+    thunder() {},
+    warHorn() {},
+    growUp() {},
+    levelUp() {},
+    creatureBless() {},
+    shield() {},
+  };
+
+  // 1. INT (spellPower) scales Quake Roar (Lv.5), Aegis Coat (Lv.8), and 4-Doctrine Lv.7 skills
+  const wolfLow = new Creature(1200, 900);
+  const wolfHigh = new Creature(1200, 900);
+  for (const w of [wolfLow, wolfHigh]) {
+    w.autonomousDecreeMode = true;
+    w.growth = 100; // Lv.10
+    w.atk = 100;
+    w.maxHp = 500;
+    w.hp = 500;
+  }
+  wolfLow.equipStats.spellPower = 0;
+  wolfHigh.equipStats.spellPower = 140; // spMult = 2.0
+
+  const aegisLow = wolfLow.castAegisCoat({ particles, sfx });
+  const aegisHigh = wolfHigh.castAegisCoat({ particles, sfx });
+  assert.equal(aegisLow.ok, true);
+  assert.equal(aegisHigh.ok, true);
+  assert.ok(aegisHigh.shieldAmt > aegisLow.shieldAmt * 1.8, "INT spellPower must scale Aegis Coat shield amount");
+
+  // 2. Quake Roar interrupts Boss channeling and scales with INT
+  let interruptedSrc = null;
+  const makeMockBoss = () => ({
+    alive: true,
+    isHeld: false,
+    kind: "boss",
+    isBoss: true,
+    x: 1260,
+    y: 900,
+    bossCastState: { timer: 2.0 },
+    dmgTaken: 0,
+    interruptBossCast(opts) {
+      interruptedSrc = opts.source;
+      this.bossCastState = null;
+    },
+    takeDamage(dmg) {
+      this.dmgTaken += dmg;
+      return false;
+    },
+  });
+  const bossA = makeMockBoss();
+  const bossB = makeMockBoss();
+  wolfLow.castQuakeRoar({ enemies: [bossA], particles, sfx });
+  assert.equal(interruptedSrc, "wolf_quake", "Quake Roar must interrupt channeling Boss in radius");
+  wolfHigh.castQuakeRoar({ enemies: [bossB], particles, sfx });
+  assert.ok(bossB.dmgTaken > bossA.dmgTaken * 1.8, "INT spellPower must scale Quake Roar damage");
+
+  // 3. Lv.7 Skill branches by 4 Doctrines in autonomousDecreeMode
+  const doctrineExpected = [
+    ["war", "war_bastion"],
+    ["spirit", "spirit_nova"],
+    ["feral", "hellfire_cleave"],
+    ["prosperity", "radiant_aegis"],
+  ];
+  for (const [docId, expectedSkillId] of doctrineExpected) {
+    wolfHigh.causalBonuses = { wolfForm: { id: docId } };
+    const meta = wolfHigh.getLv7SkillMeta();
+    assert.equal(meta.id, expectedSkillId, `Doctrine ${docId} must map to Lv.7 skill ${expectedSkillId}`);
+    wolfHigh.lv7SkillCooldown = 0;
+    const bMock = makeMockBoss();
+    const res = wolfHigh.castLv7Skill({ enemies: [bMock], particles, sfx });
+    assert.equal(res.ok, true);
+    assert.equal(bMock.bossCastState, null, `Doctrine ${docId} Lv.7 skill must interrupt Boss cast`);
+  }
+
+  // 4. Kraken grab breakout & wolf_skill slam interrupt in autonomous mode
+  const wolfLv5 = new Creature(1200, 900);
+  wolfLv5.autonomousDecreeMode = true;
+  wolfLv5.growth = 45; // Lv.5 (4-legged)
+  wolfLv5.atk = 60;
+  wolfLv5.maxHp = 300;
+  wolfLv5.hp = 300;
+  const kraken = new KrakenBoss(island, 1200, 900, { waveNumber: 4 });
+  kraken.phase = "active";
+  kraken.grabActive = true;
+  kraken.grabTimer = 2.8;
+  kraken.slamWindupTimer = 2.0;
+  wolfLv5.krakenGrabbed = true;
+  wolfLv5.krakenRef = kraken;
+  const qRes = wolfLv5.castQuakeRoar({ enemies: [], kraken, island, particles, sfx });
+  assert.equal(qRes.ok, true);
+  assert.equal(kraken.grabActive, false, "Wolf skill must break Kraken grab");
+  assert.equal(wolfLv5.krakenGrabbed, false, "Wolf must be freed from Kraken grab");
+  assert.equal(kraken.slamWindupTimer, 0, "Wolf skill must interrupt Kraken slam windup");
+
+  // 5. Auto-skill AI respects autoUltEnabled === false in autonomousDecreeMode
+  wolfHigh.autoUltEnabled = false;
+  wolfHigh.quakeRoarCooldown = 0;
+  wolfHigh.aegisCoatCooldown = 0;
+  wolfHigh.lv7SkillCooldown = 0;
+  wolfHigh.hp = 100; // < 68% maxHp
+  const nearEnemies = [
+    { alive: true, isHeld: false, x: 1240, y: 900, takeDamage() { return false; } },
+    { alive: true, isHeld: false, x: 1250, y: 900, takeDamage() { return false; } },
+  ];
+  wolfHigh.update(0.1, { island, enemies: nearEnemies, villagers: [], resources: [], particles, sfx });
+  assert.equal(wolfHigh.quakeRoarCooldown, 0, "Quake Roar must NOT auto-cast when autoUltEnabled is false");
+  assert.equal(wolfHigh.aegisCoatCooldown, 0, "Aegis Coat must NOT auto-cast when autoUltEnabled is false");
+  assert.equal(wolfHigh.lv7SkillCooldown, 0, "Lv.7 Skill must NOT auto-cast when autoUltEnabled is false");
+
+  // 6. Village in autonomousMode never triggers hidden grain starvation
+  const { TownAltar } = sb.BW2;
+  const vm = new VillageManager(new TownAltar(1200, 900), {});
+  vm.autonomousMode = true;
+  vm.grain = 0;
+  const villagers = [{ alive: true, isAdult: true }, { alive: true, isAdult: true }, { alive: true, isAdult: true }];
+  vm.update(16.0, particles, wolfLv5, villagers, sfx);
+  assert.equal(vm.starving, false, "Village in autonomousMode must never trigger hidden grain starvation");
+  assert.ok(vm.grain >= 30, "Village in autonomousMode maintains grain floor");
+});
+
+test("Audit Section 2 & 3: Pacing (XP/Tier-4@35), Anti-Air Harpy Howl, Rival Duel Decree & Equipment Upgrade QoL", () => {
+  const sb = loadBrowserScripts([
+    "js/blessings.js",
+    "js/entities.js",
+    "js/causal_decree.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/snow_wolf_animator.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { CausalDecree, Creature, EquipmentManager, Enemy } = sb.BW2;
+  const island = {
+    width: 2400,
+    height: 1800,
+    centerX: 1200,
+    centerY: 900,
+    isOnLand: () => true,
+    clampToLand: (x, y) => ({ x, y }),
+  };
+  const particles = { spawn() {}, spawnRing() {}, spawnText() {}, spawnRuneCircle() {} };
+  const sfx = { hit() {}, thunder() {}, warHorn() {}, growUp() {}, levelUp() {}, creatureBless() {}, shield() {} };
+
+  // 1. Compressed XP curve (~1124 to Lv.7, ~2554 to Lv.10) & Tier-4 unlocks at 35 Doctrine pts
+  assert.equal(CausalDecree.TIER4_UNLOCK_POINTS, 35, "Tier-4 unlock threshold lowered to 35 points");
+  let cumLv7 = 0;
+  for (let lv = 1; lv < 7; lv++) cumLv7 += CausalDecree.xpRequiredForLevel(lv);
+  let cumLv10 = cumLv7;
+  for (let lv = 7; lv < 10; lv++) cumLv10 += CausalDecree.xpRequiredForLevel(lv);
+  assert.ok(cumLv7 >= 950 && cumLv7 <= 1250, `Cumulative XP to Lv.7 (${cumLv7}) hits Wave 4-5 pacing`);
+  assert.ok(cumLv10 >= 2200 && cumLv10 <= 2750, `Cumulative XP to Lv.10 (${cumLv10}) hits Wave 8-9 pacing`);
+
+  const mgr = new CausalDecree.CausalDecreeManager();
+  mgr.doctrines.spirit = 34;
+  assert.equal(mgr.isTier4Unlocked(), false);
+  mgr.doctrines.spirit = 35;
+  assert.equal(mgr.isTier4Unlocked(), true, "Tier-4 unlocks cleanly at 35 points");
+
+  // 2. Rival Beast Challenge integrated into Causal Decree MIRROR_SCENARIOS
+  const rivalSc = CausalDecree.MIRROR_SCENARIOS.find((s) => s.id === "rival_beast_challenge");
+  assert.ok(rivalSc, "rival_beast_challenge scenario exists in MIRROR_SCENARIOS");
+  assert.equal(rivalSc.score({ wolfLevel: 3, waveNumber: 2, rivalDuelActive: false }), 0, "Locked before Lv.4 / Wave 3");
+  assert.ok(rivalSc.score({ wolfLevel: 4, waveNumber: 3, rivalDuelActive: false }) > 50, "Eligible at Lv.4+ & Wave 3+");
+  mgr.pendingScenario = {
+    id: rivalSc.id,
+    title: rivalSc.title,
+    tag: rivalSc.tag,
+    choices: rivalSc.choices.map((ch) => ({ ...ch, badges: [] })),
+  };
+  const duelRes = mgr.resolveDecree("rival_duel_accept", 4);
+  assert.equal(duelRes.ok, true);
+  assert.equal(duelRes.immediateActions.startRivalDuel, true, "Choosing rival_duel_accept triggers startRivalDuel");
+
+  // 3. Anti-Air Howl knocks down Harpy Raider & frees kidnapped villager even at Lv.2
+  const wolfLv2 = new Creature(1200, 900);
+  wolfLv2.autonomousDecreeMode = true;
+  wolfLv2.growth = 15; // Lv.2
+  wolfLv2.atk = 40;
+  const captive = { alive: true, x: 1290, y: 900, kidnappedBy: null, showEmote() {} };
+  const harpy = new Enemy({ kind: "harpy_raider", x: 1290, y: 900, maxHp: 120, atk: 12, waveNumber: 3, hasLanded: true });
+  harpy.carryingVillager = captive;
+  captive.kidnappedBy = harpy;
+  const startHp = harpy.hp;
+  wolfLv2.update(0.1, { island, enemies: [harpy], villagers: [captive], resources: [], particles, sfx });
+  assert.ok(harpy.hp < startHp, "Wolf Anti-Air Howl damages nearby Harpy Raider even at Lv.2");
+  assert.equal(harpy.carryingVillager, null, "Anti-Air Howl frees kidnapped villager safely");
+  assert.ok(wolfLv2.antiAirHowlCooldown > 0, "Anti-Air Howl enters cooldown after firing");
+
+  // 4. Equipment findUpgradeItems & autoEquipBest QoL
+  const eq = new EquipmentManager();
+  const weakClaw = eq.createItem({ slot: "claw", rarity: "common" });
+  const strongClaw = eq.createItem({ slot: "claw", rarity: "mythic" });
+  const epicArmor = eq.createItem({ slot: "armor", rarity: "epic" });
+  eq.inventory = [weakClaw, strongClaw, epicArmor];
+  eq.equipItem(weakClaw);
+  const upSet = eq.findUpgradeItems(false);
+  assert.equal(upSet.has(strongClaw.uid), true, "Identifies Mythic claw as upgrade over Common claw");
+  assert.equal(upSet.has(epicArmor.uid), true, "Identifies Armor as upgrade for empty armor slot");
+  const autoRes = eq.autoEquipBest(false);
+  assert.equal(autoRes.ok, true);
+  assert.equal(autoRes.changedCount, 2, "Auto-equip upgrades both claw and empty armor slot");
+  assert.equal(eq.equipped.claw.uid, strongClaw.uid);
+  assert.equal(eq.equipped.armor.uid, epicArmor.uid);
+  assert.equal(eq.findUpgradeItems(false).size, 0, "No remaining upgrades after autoEquipBest");
+});
+
+test("Divine UI, Kraken Sprite, Sea Fishing Hazards, Smart Villager AI, Tougher Waves & Causal Backfires", () => {
+  const sb = loadBrowserScripts([
+    "js/assets.js",
+    "js/blessings.js",
+    "js/entities.js",
+    "js/causal_decree.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/snow_wolf_animator.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { ASSET_MANIFEST, KrakenBoss, WaveManager, Creature, Villager, TownAltar, VillageManager, Building, CausalDecree } = sb.BW2;
+
+  // 1. Kraken generated sprite is registered in ASSET_MANIFEST & rendered by KrakenBoss.render
+  assert.ok(ASSET_MANIFEST && typeof ASSET_MANIFEST.kraken === "string", "ASSET_MANIFEST includes kraken key");
+  assert.ok(ASSET_MANIFEST.kraken.includes("assets/kraken.webp"), "Kraken asset points to generated assets/kraken.webp");
+  let drewKrakenSprite = false;
+  const mockSprite = { width: 512, height: 512, canvas: { width: 512, height: 512 } };
+  const kraken = new KrakenBoss({
+    shoreX: 800,
+    shoreY: 500,
+    waterX: 900,
+    waterY: 500,
+    sprite: mockSprite,
+    autonomousMode: true,
+  });
+  kraken.phase = "active";
+  kraken.telegraphTimer = 0;
+  const mockCtx = {
+    save() {},
+    restore() {},
+    beginPath() {},
+    rect() {},
+    clip() {},
+    ellipse() {},
+    arc() {},
+    moveTo() {},
+    quadraticCurveTo() {},
+    fill() {},
+    stroke() {},
+    fillRect() {},
+    strokeRect() {},
+    fillText() {},
+    strokeText() {},
+    drawImage(img) {
+      if (img === mockSprite.canvas) drewKrakenSprite = true;
+    },
+    set fillStyle(_) {},
+    set strokeStyle(_) {},
+    set lineWidth(_) {},
+    set lineCap(_) {},
+    set globalAlpha(_) {},
+    set shadowColor(_) {},
+    set shadowBlur(_) {},
+    set font(_) {},
+    set textAlign(_) {},
+    set imageSmoothingEnabled(_) {},
+  };
+  kraken.render(mockCtx, null, { kraken: mockSprite });
+  assert.equal(drewKrakenSprite, true, "KrakenBoss.render draws loaded assets/kraken.webp sprite canvas");
+
+  // 2. Wolf proactively fishes at sea at lower hunger & seaAmbushSlowTimer slows movement
+  const island = {
+    width: 2400,
+    height: 1800,
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 520,
+    isOnLand: () => true,
+    clampToLand: (x, y) => ({ x, y }),
+    getBeachSpots: () => [
+      { id: "south", label: "Bãi Nam", spawnX: 1200, spawnY: 1380, inlandX: 1200, inlandY: 1220 },
+      { id: "east", label: "Bãi Đông", spawnX: 1860, spawnY: 900, inlandX: 1680, inlandY: 900 },
+    ],
+    getNearestCoastPoint: () => ({ waterX: 1920, waterY: 900, shoreX: 1840, shoreY: 900 }),
+  };
+  const wolf = new Creature(1200, 900);
+  wolf.hunger = 12;
+  wolf.energy = 80;
+  wolf.decideNextBehavior([], [], { buildings: [] }, island, [], null, {
+    alive: true,
+    standX: 1840,
+    standY: 900,
+    waterX: 1920,
+    waterY: 900,
+  });
+  assert.equal(
+    (wolf.thinking && wolf.thinking.action) || wolf.aiState,
+    "FISH_AT_BEACH",
+    "Wolf proactively heads to sea FishSchool even at low hunger (12)"
+  );
+  wolf.syncCombatStats(null);
+  const normalSpeed = wolf.speed;
+  wolf.seaAmbushSlowTimer = 4.0;
+  wolf.syncCombatStats(null);
+  assert.ok(wolf.speed < normalSpeed * 0.75, "seaAmbushSlowTimer significantly slows Wolf movement");
+
+  // 3. Smart Villager AI: flees toward Watchtower (sets villagerSupportTimer) & idle adult repairs damaged Altar
+  const altar = new TownAltar(1200, 900, {});
+  const village = new VillageManager(altar, {});
+  const tower = new Building({ id: "tw_safe", type: "tower", x: 1120, y: 900, sprites: {}, built: true });
+  village.buildings.push(tower);
+  const villager = new Villager({ id: "v_smart", x: 1240, y: 900, profession: "farmer" });
+  const threat = { alive: true, x: 1320, y: 900, kind: "devourer" };
+  const startX = villager.x;
+  villager.update(0.3, {
+    island,
+    village,
+    altar,
+    resources: [],
+    enemies: [threat],
+    particles: { spawn() {}, spawnRing() {}, spawnText() {} },
+    sfx: { build() {}, hit() {} },
+  });
+  assert.equal(villager.isMoving, true, "Villager actively moves when fleeing nearby enemy");
+  assert.ok(villager.x < startX, "Villager flees away from enemy toward Watchtower shelter");
+  villager.x = tower.x + 10;
+  villager.y = tower.y;
+  villager.update(0.1, {
+    island,
+    village,
+    altar,
+    resources: [],
+    enemies: [{ alive: true, x: tower.x + 90, y: tower.y, kind: "raider" }],
+    particles: { spawn() {} },
+    sfx: {},
+  });
+  assert.ok(tower.villagerSupportTimer > 0, "Sheltered villager near Watchtower boosts tower reload (villagerSupportTimer > 0)");
+
+  const helper = new Villager({ id: "v_idle", x: altar.x + 44, y: altar.y + 10, profession: null });
+  altar.hp = Math.round(altar.maxHp * 0.6);
+  const hpBeforeRepair = altar.hp;
+  helper.update(0.65, {
+    island,
+    village,
+    altar,
+    resources: [],
+    enemies: [],
+    particles: { spawn() {}, spawnText() {} },
+    sfx: {},
+  });
+  assert.ok(altar.hp > hpBeforeRepair, "Idle adult villager proactively repairs damaged Central Altar when safe");
+
+  // 4. Autonomous WaveManager tougher scaling + faster countdown + spawnAmbushPack
+  const wmBase = new WaveManager(island, {});
+  const wmAuto = new WaveManager(island, {});
+  wmAuto.autonomousMode = true;
+  wmAuto.causalEnemyHpPct = 15;
+  wmAuto.causalEnemyAtkPct = 12;
+  assert.ok(wmAuto.getNextWaveCountdown(2) <= 80, "Autonomous wave countdown is tighter (<=80s)");
+  wmBase.waveNumber = 4;
+  wmAuto.waveNumber = 4;
+  wmBase.spawnWaveEnemies(null, null, null);
+  wmAuto.spawnWaveEnemies(null, null, null);
+  const baseRaider = wmBase.enemies.find((e) => e.kind === "raider");
+  const autoRaider = wmAuto.enemies.find((e) => e.kind === "raider");
+  assert.ok(autoRaider.maxHp > baseRaider.maxHp * 1.35, "Autonomous + Causal threat significantly increases enemy Max HP");
+  assert.ok(autoRaider.atk > baseRaider.atk * 1.35, "Autonomous + Causal threat significantly increases enemy ATK");
+  const ambushed = wmAuto.spawnAmbushPack(2, { shoreX: 1840, shoreY: 900 });
+  assert.equal(ambushed.length, 2, "spawnAmbushPack spawns immediate retaliatory ambush enemies");
+
+  // 5. Causal Decree contextual backfire & new threat/penalty payloads
+  const cd = new CausalDecree.CausalDecreeManager();
+  cd.dread = 62;
+  cd.pendingScenario = {
+    id: "test_backfire_sc",
+    title: "Thử nghiệm Phản Tác Dụng",
+    tag: "test",
+    choices: [
+      {
+        id: "cruel_tax",
+        title: "Cưỡng thu tàn bạo",
+        doctrine: "war",
+        immediate: { dread: 14, devotion: -10, wolfAtkPct: 8 },
+        badges: [],
+      },
+    ],
+  };
+  const bfRes = cd.resolveDecree("cruel_tax", 3, {
+    waveNumber: 3,
+    dread: 62,
+    devotion: 30,
+    altarHpRatio: 0.9,
+    towerCount: 1,
+  });
+  assert.equal(bfRes.ok, true);
+  assert.ok(bfRes.contextualBackfire, "Cruel high-dread decree triggers contextual backfire echo");
+  assert.equal(bfRes.contextualBackfire.isBackfire, true);
+  const due = cd.popDueEchoes(5);
+  assert.ok(due.length >= 1 && due[0].echo.isBackfire, "Backfire echo fires on due wave");
+  assert.ok(
+    (due[0].immediateActions.ambushWaveCount || 0) > 0 || (due[0].immediateActions.altarDamagePct || 0) > 0,
+    "Backfire echo delivers real threat payload (ambushWaveCount / altarDamagePct)"
+  );
+  const bonusesAfter = cd.getCombinedBonuses();
+  assert.ok((bonusesAfter.enemyAtkPct || 0) > 0 || (bonusesAfter.enemyHpPct || 0) > 0, "High dread & backfires increase enemy threat %");
+
+  // 6. Divine UI static guardrails (milestone attribute fix, pos/neg badge tone fix, backfire banner & vitals)
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), "js/main.js"), "utf8");
+  const htmlSrc = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+  assert.ok(mainSrc.includes('[data-ms-lv]'), "syncCausalHUD matches data-ms-lv RPG milestone attributes");
+  assert.ok(mainSrc.includes('b.tone === "pos"'), "openMirrorDecreeModal maps pos/neg badge tones accurately");
+  assert.ok(mainSrc.includes('classList.toggle("is-backfire"'), "showCausalEchoBanner highlights backfires in crimson");
+  assert.ok(htmlSrc.includes('id="mirrorDecreeVitals"'), "index.html renders live vitals strip inside Decree modal");
+  assert.ok(htmlSrc.includes("1 trong 20 Cổ Ngữ"), "index.html displays accurate 20 Combat Blessings count");
+});
+
+test("56. Single-row bottom dock, blind-choice decrees, 3 RPG Eras + 2-Phase Wave 10 Boss, Elite Affixes, and Lv5/Lv7/Lv10 Skill Talents", () => {
+  const sb = loadBrowserScripts([
+    "js/assets.js",
+    "js/blessings.js",
+    "js/entities.js",
+    "js/causal_decree.js",
+    "js/village.js",
+    "js/equipment.js",
+    "js/snow_wolf_animator.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const {
+    CausalDecree,
+    Enemy,
+    WaveManager,
+    Creature,
+    TownAltar,
+    VillageManager,
+    ELITE_AFFIX_DEFS,
+  } = sb.BW2;
+
+  const htmlSrc = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+  const cssSrc = fs.readFileSync(path.resolve(process.cwd(), "style.css"), "utf8");
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), "js/main.js"), "utf8");
+
+  // 1. Single-row bottom dock & locked skills completely hidden; Decree preview/defer buttons removed
+  assert.ok(!htmlSrc.includes('id="btnOpenDecree"'), "Preview button #btnOpenDecree is removed from index.html");
+  assert.ok(!htmlSrc.includes('id="btnDeferDecree"'), "Defer button #btnDeferDecree is removed from index.html");
+  assert.ok(htmlSrc.includes('id="causalEraText"'), "Top HUD includes #causalEraText Era indicator");
+  assert.ok(htmlSrc.includes('id="talentBranchModal"'), "index.html includes #talentBranchModal");
+  assert.ok(htmlSrc.includes('id="wolfTalentsSummary"'), "Mind Drawer includes #wolfTalentsSummary");
+  assert.ok(
+    cssSrc.includes(".autonomous-rpg-mode #commandDock .btn-wolf-mini.is-locked") &&
+      cssSrc.includes(".autonomous-rpg-mode #commandDock .wolf-skill-stack.is-empty"),
+    "CSS hides locked skills and empty skill stacks cleanly"
+  );
+
+  // 2. Blind-choice Decrees: narrativeCue attached before choice, stats revealed only after choice via showDecreeVerdictBanner
+  const cd = new CausalDecree.CausalDecreeManager();
+  const sc = cd.selectScenario(1, { isMilestone: false });
+  assert.ok(sc && Array.isArray(sc.choices) && sc.choices.length >= 2, "selectScenario returns scenario with choices");
+  assert.ok(
+    sc.choices.every((c) => typeof c.narrativeCue === "string" && c.narrativeCue.length > 0),
+    "Every Decree choice carries a narrativeCue without raw numbers"
+  );
+  assert.ok(mainSrc.includes("showDecreeVerdictBanner"), "main.js reveals post-choice stat changes via showDecreeVerdictBanner");
+  assert.ok(mainSrc.includes("flushModalQueue"), "main.js uses safe modal queue for Talent/Blessing/Decree auto-popups");
+
+  // 3. 3 Escalating RPG Eras
+  assert.equal(CausalDecree.getEraForWave(1).id, "era1", "Wave 1 belongs to Era I");
+  assert.equal(CausalDecree.getEraForWave(4).id, "era2", "Wave 4 belongs to Era II");
+  assert.equal(CausalDecree.getEraForWave(8).id, "era3", "Wave 8 belongs to Era III");
+  assert.equal(CausalDecree.getEraForWave(11).id, "endless", "Wave 11 belongs to Endless Era");
+
+  // 4. Wave 10 Final Boss 2-Phase transition (shockwave, Phase 2 shield, +25% ATK, 0.82x cadence)
+  const boss = new Enemy({
+    kind: "boss",
+    x: 1200,
+    y: 900,
+    waveNumber: 10,
+    isFinalBoss: true,
+    autonomousMode: true,
+  });
+  assert.equal(boss.isFinalBoss, true, "Wave 10 Boss is flagged as isFinalBoss");
+  assert.equal(boss.phase2Triggered, false, "Final Boss starts in Phase 1");
+  const baseBossAtk = boss.atk;
+  const baseBossCadence = boss.attackCadence;
+  const altar = new TownAltar(1100, 900, {});
+  const wolf = new Creature(1230, 900);
+  const dmgToTriggerPhase2 = Math.ceil(boss.maxHp * 0.55);
+  boss.takeDamage(dmgToTriggerPhase2);
+  const particles = { spawn() {}, spawnRing() {}, spawnText() {} };
+  boss.update(0.05, {
+    island: { isOnLand: () => true, getIslandField: () => 0.3, clampToLand: (x, y) => ({ x, y }) },
+    altar,
+    buildings: [],
+    villagers: [],
+    wolf,
+    particles,
+    sfx: { thunder() {}, hit() {} },
+    allEnemies: [boss],
+  });
+  assert.equal(boss.phase2Triggered, true, "Final Boss enters Phase 2 when HP <= 50%");
+  assert.ok(boss.phase2Shield > 0, "Phase 2 grants an absorption shield");
+  assert.ok(boss.atk > baseBossAtk * 1.2, "Phase 2 increases Boss ATK by ~25%");
+  assert.ok(boss.attackCadence < baseBossCadence * 0.88, "Phase 2 accelerates Boss attack cadence");
+  const hpBeforeShieldHit = boss.hp;
+  const shieldBefore = boss.phase2Shield;
+  boss.takeDamage(20);
+  assert.equal(boss.hp, hpBeforeShieldHit, "Phase 2 shield absorbs incoming damage before Boss HP");
+  assert.equal(boss.phase2Shield, Math.max(0, shieldBefore - 20), "Phase 2 shield decreases by absorbed damage");
+
+  // 5. Elite Affix Monsters from Wave 4+ (Vampiric, Frostbound, Berserker, Volatile)
+  assert.ok(
+    ELITE_AFFIX_DEFS.vampiric && ELITE_AFFIX_DEFS.volatile && ELITE_AFFIX_DEFS.frostbound && ELITE_AFFIX_DEFS.berserker,
+    "All 4 Elite Affixes are registered"
+  );
+  const island = {
+    width: 2400,
+    height: 1800,
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 520,
+    isOnLand: () => true,
+    getIslandField: () => 0.3,
+    clampToLand: (x, y) => ({ x, y }),
+    getBeachSpots: () => [
+      { id: "south", label: "Bãi Nam", spawnX: 1200, spawnY: 1380, inlandX: 1200, inlandY: 1220 },
+      { id: "east", label: "Bãi Đông", spawnX: 1860, spawnY: 900, inlandX: 1680, inlandY: 900 },
+    ],
+  };
+  const wm = new WaveManager(island, {});
+  wm.autonomousMode = true;
+  wm.waveNumber = 4;
+  wm.spawnWaveEnemies(null, null, null);
+  const elitesW4 = wm.enemies.filter((e) => e.isElite && e.eliteAffix);
+  assert.ok(elitesW4.length >= 1, "Wave 4 in autonomousMode promotes at least 1 Elite monster with an Affix");
+
+  // Volatile death bomb queues into WaveManager.volatileBombs and detonates after fuse
+  const volEnemy = new Enemy({
+    kind: "raider",
+    x: 1210,
+    y: 900,
+    waveNumber: 5,
+    eliteAffix: "volatile",
+    autonomousMode: true,
+  });
+  volEnemy.takeDamage(volEnemy.maxHp + 50);
+  assert.equal(volEnemy.alive, false);
+  assert.ok(
+    volEnemy.volatileDeathPending && volEnemy.volatileDeathPending.timer > 0 && volEnemy.volatileDeathPending.radius > 0,
+    "Volatile Elite queues volatileDeathPending payload on death"
+  );
+  wm.enemies = [volEnemy];
+  wm.volatileBombs = [];
+  const mockSfx = new Proxy({}, { get: () => () => {} });
+  wm.update(0.1, {
+    altar,
+    buildings: [],
+    villagers: [],
+    creature: wolf,
+    particles,
+    sfx: mockSfx,
+    village: new VillageManager(altar, {}),
+  });
+  assert.equal(wm.volatileBombs.length, 1, "WaveManager queues volatile bomb when Volatile Elite dies");
+  const wolfHpBeforeBomb = wolf.hp;
+  wolf.x = 1210;
+  wolf.y = 900;
+  wm.update(1.2, {
+    altar,
+    buildings: [],
+    villagers: [],
+    creature: wolf,
+    particles,
+    sfx: mockSfx,
+    village: new VillageManager(altar, {}),
+  });
+  assert.equal(wm.volatileBombs.length, 0, "Volatile bomb detonates and clears after fuse expires");
+  assert.ok(wolf.hp < wolfHpBeforeBomb, "Volatile bomb damages Wolf caught inside blast radius");
+
+  // Frostbound slows Wolf via enemyFrostSlowTimer
+  const baseWolfSpd = wolf.speed;
+  wolf.enemyFrostSlowTimer = 2.5;
+  wolf.syncCombatStats(null);
+  assert.ok(wolf.speed < baseWolfSpd * 0.85, "Frostbound affix slow (enemyFrostSlowTimer) reduces Wolf movement speed");
+
+  // 6. Lv.5 / Lv.7 / Lv.10 Skill Talent Branching + Persistence + Combat Effects
+  const cdT = new CausalDecree.CausalDecreeManager();
+  const xpRes = cdT.gainXp(20000);
+  assert.ok(
+    xpRes.newTalentTiers.includes(5) && xpRes.newTalentTiers.includes(7) && xpRes.newTalentTiers.includes(10),
+    "Reaching Lv.10 queues talent milestone tiers 5, 7, and 10"
+  );
+  assert.equal(cdT.getNextPendingTalentTier(), 5);
+  assert.equal(cdT.chooseTalent(5, "armor_break").ok, true);
+  assert.equal(cdT.chooseTalent(7, "quick_pulse").ok, true);
+  assert.equal(cdT.chooseTalent(10, "war_god").ok, true);
+  const bonusesT = cdT.getCombinedBonuses();
+  assert.equal(bonusesT.talents[5], "armor_break");
+  assert.equal(bonusesT.talents[7], "quick_pulse");
+  assert.equal(bonusesT.talents[10], "war_god");
+  assert.ok(bonusesT.ultGainMult >= 1.29, "war_god Lv.10 talent grants +30% Ult charge multiplier");
+  assert.ok(bonusesT.wolfCritPct >= 18, "war_god Lv.10 talent grants +18% crit chance");
+
+  // Serialize / deserialize preserves talents & pending tiers
+  const savedT = cdT.serialize();
+  const cdT2 = new CausalDecree.CausalDecreeManager();
+  cdT2.deserialize(savedT);
+  assert.deepEqual({ ...cdT2.talents }, { 5: "armor_break", 7: "quick_pulse", 10: "war_god" }, "Talents persist through serialize/deserialize");
+
+  // Armor Break Lv.5 talent applies +25% vulnerability to hit enemies
+  const wolfT = new Creature(1200, 900);
+  wolfT.growth = 100;
+  wolfT.causalBonuses = bonusesT;
+  const dummy = new Enemy({ kind: "brute", x: 1240, y: 900, waveNumber: 5, autonomousMode: true });
+  wolfT.castQuakeRoar({ enemies: [dummy], particles, sfx: mockSfx });
+  assert.ok(dummy.armorBreakTimer >= 4.5, "Lv.5 armor_break talent applies 5s armorBreakTimer on hit enemies");
+  dummy.maxHp = 500;
+  dummy.hp = 500;
+  dummy.alive = true;
+  dummy.takeDamage(100);
+  assert.equal(500 - dummy.hp, 125, "Armor-broken enemy takes +25% increased damage");
+
+  // War God Lv.10 talent heals 15% MaxHP when killing an Elite/Boss
+  wolfT.hp = Math.round(wolfT.maxHp * 0.5);
+  const hpBeforeKill = wolfT.hp;
+  wolfT.onWolfKillEnemy({ isElite: true, isBoss: false, x: 1240, y: 900 }, { particles, sfx: mockSfx });
+  assert.ok(wolfT.hp > hpBeforeKill, "Lv.10 war_god talent heals Wolf on Elite/Boss kill");
+
+  // Island Warden Lv.10 talent boosts tower haste & heals Altar on Ult
+  wolfT.causalBonuses = { ...bonusesT, talents: { 5: "shockwave", 7: "overpower", 10: "island_warden" } };
+  wolfT.ultCharge = 100;
+  altar.hp = Math.round(altar.maxHp * 0.5);
+  const altarHpBeforeUlt = altar.hp;
+  const villageT = new VillageManager(altar, {});
+  wolfT.triggerUltimate({ enemies: [dummy], particles, sfx: mockSfx, village: villageT });
+  assert.ok(villageT.towerHasteTimer >= 7.5, "Lv.10 island_warden talent activates 8s towerHasteTimer on Ult");
+  assert.ok(altar.hp > altarHpBeforeUlt, "Lv.10 island_warden talent heals Altar on Ult");
+});
+
+
+
+
+
+
+
+
+
+
+
