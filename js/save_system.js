@@ -336,7 +336,10 @@
             wavesCleared: this.waves.wavesCleared,
             totalKilled: this.waves.totalKilled,
             countdown: Number((this.waves.countdown || 50).toFixed(1)),
-            predatorTimer: Number((this.waves.predatorTimer || 130).toFixed(1)),
+            predatorTimer: Number((Number.isFinite(this.waves.predatorTimer) ? this.waves.predatorTimer : 130).toFixed(1)),
+            timeSinceWaveCleared: Number(
+              Math.max(0, Number.isFinite(this.waves.timeSinceWaveCleared) ? this.waves.timeSinceWaveCleared : 999).toFixed(1)
+            ),
             earlyCallStreak: Math.max(0, Math.min(5, Math.floor(Number(this.waves.earlyCallStreak) || 0))),
             activeChallengeId: this.waves.activeChallengeId || null,
             challengeWavesLeft: Math.max(0, Math.floor(this.waves.challengeWavesLeft || 0)),
@@ -359,6 +362,8 @@
             manualBlessingDrawsThisWave: Math.max(0, Math.floor(this.manualBlessingDrawsThisWave || 0)),
             rivalDuelCooldown: Number((Number.isFinite(this.rivalDuelCooldown) ? this.rivalDuelCooldown : 240).toFixed(1)),
             krakenGlobalCooldown: Number(Math.max(0, Number(this.krakenGlobalCooldown) || 0).toFixed(1)),
+            postBossKrakenGraceTimer: Number(Math.max(0, Number(this.postBossKrakenGraceTimer) || 0).toFixed(1)),
+            krakenDeferredAfterBoss: Boolean(this.krakenDeferredAfterBoss),
             eventPacerCooldown: Number(Math.max(0, Number(this.eventPacerCooldown) || 0).toFixed(1)),
             firstArtifactGuaranteed: Boolean(this._firstArtifactGuaranteed),
             militiaDesired: Math.max(0, Math.floor(this.militiaDesired || 0)),
@@ -991,8 +996,11 @@
             this.waves.countdown = Math.max(12, Math.min(180, data.waves.countdown));
           }
           if (Number.isFinite(data.waves.predatorTimer)) {
-            this.waves.predatorTimer = Math.max(18, Math.min(180, data.waves.predatorTimer));
+            this.waves.predatorTimer = Math.max(0, Math.min(180, data.waves.predatorTimer));
           }
+          this.waves.timeSinceWaveCleared = Number.isFinite(data.waves.timeSinceWaveCleared)
+            ? Math.max(0, Math.min(999, Number(data.waves.timeSinceWaveCleared)))
+            : 999;
           this.waves.earlyCallStreak = Number.isFinite(data.waves.earlyCallStreak)
             ? Math.max(0, Math.min(5, Math.floor(data.waves.earlyCallStreak)))
             : 0;
@@ -1033,6 +1041,8 @@
         }
         this.eventPacerCooldown = 0;
         this.weatherEventBufferTimer = 0;
+        this.postBossKrakenGraceTimer = 0;
+        this.krakenDeferredAfterBoss = false;
         if (data.meta && typeof data.meta === "object") {
           if (Number.isFinite(data.meta.elapsed)) {
             this.elapsed = Math.max(0, Number(data.meta.elapsed));
@@ -1079,6 +1089,10 @@
           } else {
             this.krakenGlobalCooldown = 0;
           }
+          this.postBossKrakenGraceTimer = Number.isFinite(data.meta.postBossKrakenGraceTimer)
+            ? Math.max(0, Math.min(60, Number(data.meta.postBossKrakenGraceTimer)))
+            : 0;
+          this.krakenDeferredAfterBoss = Boolean(data.meta.krakenDeferredAfterBoss);
           if (Number.isFinite(data.meta.eventPacerCooldown)) {
             this.eventPacerCooldown = Math.max(0, Math.min(90, Number(data.meta.eventPacerCooldown)));
           } else {
@@ -1319,6 +1333,8 @@
             ? 40.0
             : 55.0;
       this.waves.predatorTimer = this.difficulty === "nightmare" ? 75.0 : 150.0;
+      this.waves.earlyCallStreak = 0;
+      this.waves.timeSinceWaveCleared = 999.0;
       this.spellCooldowns = { rain: 0, lightning: 0, shield: 0, meteor: 0 };
       this.syncDifficultyUI();
 
@@ -1343,6 +1359,8 @@
       this.seaDisturbance = 0;
       this.krakenKilled = 0;
       this.krakenGlobalCooldown = 0;
+      this.postBossKrakenGraceTimer = 0;
+      this.krakenDeferredAfterBoss = false;
       this.krakenStalkCooldown = 140 + Math.random() * 50;
       this.krakenStalkWaitTimer = 0;
       this.eventPacerCooldown = 22;
@@ -1383,7 +1401,7 @@
       this._wolfSoulMomentCd = 18.0;
       this._tensionWarnedWave = 0;
       this.selectedBuilding = null;
-      this.islandEventTimer = 42;
+      this.islandEventTimer = 75;
       this.islandEventBannerTimer = 0;
       this.guideDismissed = false;
       this.tutorialDone = this._readTutorialDone();

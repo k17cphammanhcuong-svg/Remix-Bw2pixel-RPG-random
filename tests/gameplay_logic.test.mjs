@@ -5020,6 +5020,197 @@ test("57. Unified Wave Pacing, Early Call Streak, Wave-Synced Seasons, Anti-Stac
   );
 });
 
+test("58. Hotfix P0/P1: Multiplicative earlyDropBonus, save_system sync/reset, Kraken Pincer block, Nightmare predatorTimer & refinements", () => {
+  const sb = loadBrowserScripts([
+    "js/entities.js",
+    "js/blessings.js",
+    "js/equipment.js",
+    "js/village.js",
+    "js/combat.js",
+    "js/creature.js",
+  ]);
+  const { EquipmentManager, WaveManager, Creature, Enemy } = sb.BW2;
+
+  const island = {
+    centerX: 1200,
+    centerY: 900,
+    radiusX: 700,
+    radiusY: 500,
+    isOnLand: () => true,
+    getIslandField: () => 0.4,
+    getSafeLandPoint: (x, y) => ({ x, y }),
+    clampToLand: (x, y) => ({ x, y }),
+    isInStream: () => false,
+    isInWater: () => false,
+  };
+  const particles = { spawn() {}, spawnRing() {}, spawnText() {}, spawnBurst() {} };
+  const sfx = { warHorn() {}, pet() {}, play() {}, enemyHit() {}, hit() {}, roar() {}, bite() {} };
+
+  // 1. [P0] earlyDropBonus multiplies base drop chance (~4.5% -> ~5.625% at 5 stacks), no flat +25% roll
+  const origRandom = sb.Math.random;
+  try {
+    const eq = new EquipmentManager();
+    const raider = { kind: "raider", isElite: false };
+
+    // At random = 0.052: > 0.045 (0 stack -> no drop), < 0.05625 (5 stacks -> drops!)
+    sb.Math.random = () => 0.052;
+    eq.nonBossDryKills = 0;
+    const drop0 = eq.rollDropForEnemy(raider, 1, { bloodMoon: false, rareLuckBonus: 0, earlyDropBonus: 0 });
+    assert.equal(drop0.length, 0, "Normal raider must NOT drop at roll=0.052 with 0 earlyDropBonus");
+
+    eq.nonBossDryKills = 0;
+    const drop5 = eq.rollDropForEnemy(raider, 1, { bloodMoon: false, rareLuckBonus: 0, earlyDropBonus: 0.25 });
+    assert.equal(drop5.length, 1, "Normal raider MUST drop at roll=0.052 with 5-stack earlyDropBonus (0.045 * 1.25 = 0.05625)");
+
+    // At random = 0.07: > 0.05625 -> must NOT drop even at 5 stacks (proves no flat +25% bonus)
+    sb.Math.random = () => 0.07;
+    eq.nonBossDryKills = 0;
+    const dropHigh = eq.rollDropForEnemy(raider, 1, { bloodMoon: false, rareLuckBonus: 0, earlyDropBonus: 0.25 });
+    assert.equal(dropHigh.length, 0, "Normal raider must NOT drop at roll=0.07 even with 5-stack earlyDropBonus (proves multiplicative ~5.6%)");
+  } finally {
+    sb.Math.random = origRandom;
+  }
+
+  const mainSrc = fs.readFileSync(path.join(process.cwd(), "js/main.js"), "utf8");
+  const saveSrc = fs.readFileSync(path.join(process.cwd(), "js/save_system.js"), "utf8");
+
+  assert.equal(
+    mainSrc.includes("Math.random() < earlyDropBonus"),
+    false,
+    "js/main.js must not perform a flat Math.random() < earlyDropBonus roll"
+  );
+  assert.ok(
+    mainSrc.includes("earlyDropBonus,") && mainSrc.includes("rollDropForEnemy"),
+    "js/main.js must pass earlyDropBonus into rollDropForEnemy"
+  );
+
+  // 2. [P0] save_system.js syncs timeSinceWaveCleared, postBossKrakenGraceTimer, krakenDeferredAfterBoss, resets cleanly, and clamps predatorTimer >= 0
+  assert.ok(saveSrc.includes("timeSinceWaveCleared:"), "js/save_system.js must save waves.timeSinceWaveCleared");
+  assert.ok(saveSrc.includes("postBossKrakenGraceTimer:"), "js/save_system.js must save meta.postBossKrakenGraceTimer");
+  assert.ok(saveSrc.includes("krakenDeferredAfterBoss:"), "js/save_system.js must save meta.krakenDeferredAfterBoss");
+  assert.ok(saveSrc.includes("this.waves.timeSinceWaveCleared = Number.isFinite"), "js/save_system.js must load waves.timeSinceWaveCleared");
+  assert.ok(saveSrc.includes("this.postBossKrakenGraceTimer = Number.isFinite"), "js/save_system.js must load meta.postBossKrakenGraceTimer");
+  assert.ok(saveSrc.includes("this.krakenDeferredAfterBoss = Boolean(data.meta.krakenDeferredAfterBoss)"), "js/save_system.js must load meta.krakenDeferredAfterBoss");
+  assert.ok(saveSrc.includes("this.waves.earlyCallStreak = 0;"), "js/save_system.js resetNewGame must reset earlyCallStreak");
+  assert.ok(saveSrc.includes("this.waves.timeSinceWaveCleared = 999.0;"), "js/save_system.js resetNewGame must reset timeSinceWaveCleared");
+  assert.ok(saveSrc.includes("this.postBossKrakenGraceTimer = 0;"), "js/save_system.js resetNewGame must reset postBossKrakenGraceTimer");
+  assert.ok(saveSrc.includes("this.krakenDeferredAfterBoss = false;"), "js/save_system.js resetNewGame must reset krakenDeferredAfterBoss");
+  assert.ok(
+    saveSrc.includes("Math.max(0, Math.min(180, data.waves.predatorTimer))"),
+    "js/save_system.js must clamp loaded predatorTimer from 0 (not 18)"
+  );
+  assert.ok(
+    mainSrc.includes("Math.max(0, Math.min(180, data.waves.predatorTimer))"),
+    "js/main.js must clamp loaded predatorTimer from 0 (not 18)"
+  );
+
+  // 3. [P1] Kraken blocked during Pincer Waves (w = 8, 12) and deferred disturbance stays in 85..95
+  const wmPincerCheck = new WaveManager(island);
+  assert.equal(wmPincerCheck.isPincerWave(8), true, "Wave 8 is a Pincer Wave");
+  assert.equal(wmPincerCheck.isPincerWave(12), true, "Wave 12 is a Pincer Wave");
+  assert.equal(wmPincerCheck.isBossWaveNumber(8), false, "Wave 8 is NOT a Boss wave (so highIntensityNow is required to block Kraken)");
+  assert.ok(
+    mainSrc.includes("!krakenBossBlocked &&\n          !highIntensityNow &&"),
+    "js/main.js Kraken director loop must guard deferred release & stalk with !highIntensityNow"
+  );
+  assert.ok(
+    mainSrc.includes("this.isKrakenBlockedByBossWave() || this.isHighIntensityCombat()"),
+    "js/main.js spawnKrakenNear must also block Kraken during high-intensity Pincer Waves"
+  );
+  assert.ok(
+    mainSrc.includes("this.seaDisturbance = Math.min(95, Math.max(85, Number(this.seaDisturbance) || 85))"),
+    "js/main.js must hold deferred seaDisturbance at 85-95 during Pincer/Boss waves"
+  );
+
+  // 4. [P1] predatorTimer resets to 75-100s in Nightmare and 130s in Normal/Autonomous
+  const villagers = [
+    { alive: true, inHouse: false },
+    { alive: true, inHouse: false },
+  ];
+  const makeDirCtx = () => ({
+    village: { buildings: [], villagers, altarX: 1200, altarY: 900, getBuildingStats: () => ({}) },
+    villagers,
+    creature: null,
+    particles,
+    sfx,
+    peacePause: false,
+    isHighIntensityCombat: false,
+  });
+
+  const wmNightPred = new WaveManager(island);
+  wmNightPred.difficulty = "nightmare";
+  wmNightPred.state = "COUNTDOWN";
+  wmNightPred.countdown = 35;
+  wmNightPred.timeSinceWaveCleared = 25;
+  wmNightPred.predatorTimer = 0.1;
+  wmNightPred.update(0.5, makeDirCtx());
+  assert.equal(wmNightPred.seaPredators.length, 1, "Nightmare predator spawns in rest window");
+  assert.ok(
+    wmNightPred.predatorTimer >= 75 && wmNightPred.predatorTimer <= 100,
+    `Nightmare predatorTimer after spawn (${wmNightPred.predatorTimer.toFixed(1)}s) must be in 75-100s`
+  );
+  wmNightPred.predatorTimer = 10;
+  wmNightPred.seaPredators[0].hp = 0;
+  wmNightPred.seaPredators[0].alive = false;
+  wmNightPred.update(0.2, makeDirCtx());
+  assert.ok(
+    wmNightPred.predatorTimer >= 74.7 && wmNightPred.predatorTimer <= 100,
+    `Nightmare predatorTimer after defeat (${wmNightPred.predatorTimer.toFixed(1)}s) must reset into 75-100s (minus 0.2s tick)`
+  );
+  for (let i = 0; i < 20; i++) {
+    const r = wmNightPred.getPredatorResetTimer();
+    assert.ok(r >= 75 && r <= 100, `Nightmare getPredatorResetTimer (${r}) must be in [75, 100]`);
+  }
+
+  const wmNormPred = new WaveManager(island);
+  wmNormPred.difficulty = "normal";
+  assert.equal(wmNormPred.getPredatorResetTimer(), 130.0, "Normal getPredatorResetTimer must be 130s");
+  wmNormPred.state = "COUNTDOWN";
+  wmNormPred.countdown = 35;
+  wmNormPred.timeSinceWaveCleared = 25;
+  wmNormPred.predatorTimer = 0.1;
+  wmNormPred.update(0.5, makeDirCtx());
+  assert.equal(wmNormPred.predatorTimer, 130.0, "Normal predatorTimer after spawn resets to 130s");
+  wmNormPred.predatorTimer = 10;
+  wmNormPred.seaPredators[0].hp = 0;
+  wmNormPred.seaPredators[0].alive = false;
+  wmNormPred.update(0.2, makeDirCtx());
+  assert.ok(
+    Math.abs(wmNormPred.predatorTimer - 129.8) < 0.05,
+    `Normal predatorTimer after defeat (${wmNormPred.predatorTimer.toFixed(1)}s) must reset to 130s (129.8s after 0.2s tick)`
+  );
+
+  // 5. [P1] islandEventTimer uses !isCombatBusy(), pincerTransitActive excludes non-combat IDLE, and #btnCallWave tooltip updated
+  assert.ok(
+    mainSrc.includes("!this.isCombatBusy() &&\n          !highIntensityNow &&"),
+    "js/main.js islandEventTimer must require !this.isCombatBusy()"
+  );
+  assert.ok(
+    mainSrc.includes("-6s hồi chiêu kỹ năng Sói"),
+    "js/main.js #btnCallWave tooltip must say '-6s hồi chiêu kỹ năng Sói'"
+  );
+  const idleWolf = new Creature(1000, 900);
+  idleWolf.aiState = "IDLE";
+  const farEnemy = new Enemy({ kind: "raider", x: 1450, y: 900, waveNumber: 6 });
+  idleWolf.update(0.05, {
+    island,
+    altar: { x: 1200, y: 900, hp: 1000, maxHp: 1000 },
+    village: { buildings: [], villagers: [], altarX: 1200, altarY: 900, getBuildingStats: () => ({}) },
+    enemies: [farEnemy],
+    particles,
+    sfx,
+    waveState: "ACTIVE",
+    waveNumber: 6,
+    seasonIndex: 0,
+  });
+  assert.equal(
+    idleWolf._pincerTransitActive,
+    false,
+    "pincerTransitActive must NOT trigger during IDLE state even when combatLocked is true"
+  );
+});
+
+
 
 
 

@@ -3179,6 +3179,10 @@
       return stacks * 0.05;
     }
 
+    getPredatorResetTimer() {
+      return this.difficulty === "nightmare" ? 75 + Math.random() * 25 : 130.0;
+    }
+
     /** Nguồn thông số duy nhất cho Countdown mở màn Đợt 1 (Normal 55s · Autonomous 48s · Nightmare 40s) */
     getOpeningCountdown() {
       return this.getNextWaveCountdown(0);
@@ -3693,7 +3697,7 @@
       this.seaPredators = this.seaPredators.filter((p) => p.alive);
       if (this.seaPredators.length < prevPredLen) {
         this.totalKilled += prevPredLen - this.seaPredators.length;
-        this.predatorTimer = 130.0;
+        this.predatorTimer = this.getPredatorResetTimer();
       }
 
       // Cập nhật vòng nổ trễ từ Quái Tinh Anh hệ Bộc Phá (Volatile)
@@ -3774,7 +3778,7 @@
           this.countdown >= 15;
         if (this.predatorTimer <= 0 && safeInterWaveWindow) {
           this.spawnSeaPredator(ctxObj);
-          this.predatorTimer = 130.0;
+          this.predatorTimer = this.getPredatorResetTimer();
         }
       }
 

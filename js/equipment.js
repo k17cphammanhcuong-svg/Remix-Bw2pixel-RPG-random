@@ -707,7 +707,8 @@
       }
 
       const rareLuck = Math.max(0, Number(opts && opts.rareLuckBonus) || 0);
-      const baseDropChance = (kind === "brute" ? 0.16 : 0.045) * bloodMoonMult * (1 + rareLuck * 2.0);
+      const earlyDropBonus = Math.max(0, Math.min(0.25, Number(opts && opts.earlyDropBonus) || 0));
+      const baseDropChance = (kind === "brute" ? 0.16 : 0.045) * bloodMoonMult * (1 + rareLuck * 2.0 + earlyDropBonus);
       const pityTriggered = this.nonBossDryKills >= 22;
       if (pityTriggered || Math.random() < baseDropChance + waveBonus * 0.25) {
         this.nonBossDryKills = 0;

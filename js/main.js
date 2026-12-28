@@ -9013,26 +9013,13 @@
         }
       }
 
+      const earlyDropBonus =
+        this.waves && typeof this.waves.getEarlyCallDropBonus === "function" ? this.waves.getEarlyCallDropBonus() : 0;
       let items = this.creature.equipment.rollDropForEnemy(enemy, this.waves.waveNumber, {
         bloodMoon: isBloodMoon,
         rareLuckBonus: rareLuckBonus + (enemy.isElite ? 35 : 0),
+        earlyDropBonus,
       });
-      // Chuỗi Gọi đợt sớm (earlyCallStreak): +5% tỉ lệ rơi trang bị mỗi stack (tối đa 5 stack = +25%)
-      const earlyDropBonus =
-        this.waves && typeof this.waves.getEarlyCallDropBonus === "function" ? this.waves.getEarlyCallDropBonus() : 0;
-      if (!isBossLike && earlyDropBonus > 0 && (!items || items.length === 0) && Math.random() < earlyDropBonus) {
-        const wNow = this.waves ? this.waves.waveNumber || 1 : 1;
-        const streakRar =
-          enemy.kind === "brute" || enemy.isElite
-            ? Math.random() < 0.35 + Math.min(0.25, wNow * 0.02)
-              ? "epic"
-              : "rare"
-            : Math.random() < 0.35 + Math.min(0.25, wNow * 0.02)
-              ? "rare"
-              : "common";
-        const streakItem = this.creature.equipment.createItem({ rarity: streakRar });
-        if (streakItem) items = [streakItem];
-      }
       if (enemy.isElite && (!items || items.length === 0) && Math.random() < 0.35) {
         const eliteRar = (this.waves && this.waves.waveNumber >= 7 && Math.random() < 0.45) ? "epic" : "rare";
         const bonusRelic = this.creature.equipment.createItem({ rarity: eliteRar });
@@ -12464,7 +12451,7 @@
           ? curStreak > 0
             ? `Đợt ${this.waves.waveNumber} đang diễn ra · Chuỗi gọi sớm ×${curStreak} (+${curStreak * 5}% rơi trang bị)`
             : `Đợt ${this.waves.waveNumber} đang diễn ra`
-          : `Gọi sớm Đợt ${this.waves.waveNumber + 1}: +${earlyDia}💎, -6s hồi chiêu Lv7 & chuỗi ×${nextStreak} (+${nextStreak * 5}% rơi trang bị, tối đa +25%)`;
+          : `Gọi sớm Đợt ${this.waves.waveNumber + 1}: +${earlyDia}💎, -6s hồi chiêu kỹ năng Sói & chuỗi ×${nextStreak} (+${nextStreak * 5}% rơi trang bị, tối đa +25%)`;
         if (this.btnCallWave.title !== waveBtnTip) this.btnCallWave.title = waveBtnTip;
       }
       this.syncPeacePauseUI();
@@ -13479,15 +13466,17 @@
 
       const krakenResting = (this.krakenGlobalCooldown || 0) > 0;
       const krakenBossBlocked = this.isKrakenBlockedByBossWave();
+      const highIntensityNow = this.isHighIntensityCombat();
+      const krakenBlockedNow = krakenBossBlocked || highIntensityNow;
       const shouldSpawnKraken =
-        !krakenResting && !krakenBossBlocked && (this.seaDisturbance >= 100 || (info.isFishSchool && Math.random() < 0.82));
+        !krakenResting && !krakenBlockedNow && (this.seaDisturbance >= 100 || (info.isFishSchool && Math.random() < 0.82));
 
       if (shouldSpawnKraken) {
         this.seaDisturbance = 0;
         this.spawnKrakenNear(info);
         return true;
       }
-      if (!krakenResting && krakenBossBlocked && this.seaDisturbance >= 100) {
+      if (!krakenResting && krakenBlockedNow && this.seaDisturbance >= 100) {
         this.seaDisturbance = 95;
         this.krakenDeferredAfterBoss = true;
       }
@@ -13534,7 +13523,7 @@
     /** Kích hoạt sự kiện Thủy Quái Khổng Lồ (Kraken) ngay vùng nước cạnh Sói */
     spawnKrakenNear(info = {}) {
       if (!KrakenBoss) return null;
-      if (!info.forceDebug && this.isKrakenBlockedByBossWave()) {
+      if (!info.forceDebug && (this.isKrakenBlockedByBossWave() || this.isHighIntensityCombat())) {
         this.krakenDeferredAfterBoss = true;
         this.seaDisturbance = Math.min(95, Math.max(this.seaDisturbance || 0, 85));
         this.krakenStalkCooldown = Math.max(this.krakenStalkCooldown || 0, 12);
@@ -15728,7 +15717,7 @@
             this.waves.countdown = Math.max(12, Math.min(180, data.waves.countdown));
           }
           if (Number.isFinite(data.waves.predatorTimer)) {
-            this.waves.predatorTimer = Math.max(18, Math.min(180, data.waves.predatorTimer));
+            this.waves.predatorTimer = Math.max(0, Math.min(180, data.waves.predatorTimer));
           }
           this.waves.earlyCallStreak = Number.isFinite(data.waves.earlyCallStreak)
             ? Math.max(0, Math.min(5, Math.floor(data.waves.earlyCallStreak)))
@@ -18068,8 +18057,16 @@
         const krakenResting = (this.krakenGlobalCooldown || 0) > 0;
         const krakenBossBlocked = this.isKrakenBlockedByBossWave();
         const highIntensityNow = this.isHighIntensityCombat();
-        if (!hasActiveBossOrKraken && !peaceActiveNow && !duelBusyNow && !krakenResting && !krakenBossBlocked && this.village) {
-          // Thả Kraken đã bị hoãn từ đợt Boss sau khi qua khoảng nghỉ 45s an toàn
+        if (
+          !hasActiveBossOrKraken &&
+          !peaceActiveNow &&
+          !duelBusyNow &&
+          !krakenResting &&
+          !krakenBossBlocked &&
+          !highIntensityNow &&
+          this.village
+        ) {
+          // Thả Kraken đã bị hoãn từ đợt Boss / Đợt Gọng Kìm sau khi qua khoảng nghỉ an toàn
           if (this.krakenDeferredAfterBoss && (!this.kraken || !this.kraken.alive) && this.creature && !this.creature.isStunned()) {
             const angDef = Math.atan2(this.creature.y - this.island.centerY, this.creature.x - this.island.centerX);
             const sxDef = this.island.centerX + Math.cos(angDef) * this.island.radiusX * 0.96;
@@ -18089,7 +18086,7 @@
                 this.spawnKrakenNear({ shoreX: targetDock.x, shoreY: targetDock.y });
               }
             }
-            // Kraken chủ động rình săn Sói khi không trong Bình Yên / Đấu 1v1 / Đợt Boss và chưa có Kraken sống
+            // Kraken chủ động rình săn Sói khi không trong Bình Yên / Đấu 1v1 / Đợt Boss / Đợt Gọng Kìm
             if ((!this.kraken || !this.kraken.alive) && this.creature && !this.creature.isStunned()) {
               this.krakenStalkCooldown = Math.max(
                 0,
@@ -18112,6 +18109,14 @@
               }
             }
           }
+        } else if (
+          (krakenBossBlocked || highIntensityNow) &&
+          !krakenResting &&
+          (!this.kraken || !this.kraken.alive) &&
+          (this.krakenDeferredAfterBoss || (this.seaDisturbance || 0) >= 95)
+        ) {
+          // Giữ seaDisturbance ở mức chờ 85–95 khi Kraken bị hoãn bởi Đợt Boss hoặc Đợt Gọng Kìm
+          this.seaDisturbance = Math.min(95, Math.max(85, Number(this.seaDisturbance) || 85));
         }
         if (this.kraken) {
           const kAlive = this.kraken.update(dt, {
@@ -18137,12 +18142,19 @@
         }
         this.updateMoralEvent(dt);
 
-        // Anti-Stacking Director: tạm dừng đếm islandEventTimer khi isHighIntensityCombat === true;
-        // chỉ kích hoạt trong khoảng nghỉ giữa đợt hoặc đợt thường không có Boss/Kraken (cooldown >= 75s).
+        // Anti-Stacking Director: tạm dừng đếm islandEventTimer khi đang bận chiến đấu / cao trào;
+        // chỉ kích hoạt trong khoảng nghỉ giữa các đợt (cooldown >= 75s).
         if (this.postWaveSafeTimer > 0) {
           this.postWaveSafeTimer = Math.max(0, this.postWaveSafeTimer - dt);
         }
-        if (!highIntensityNow && !hasActiveBossOrKraken && this.postWaveSafeTimer <= 0 && !this.activePetition && !this.activeMoralEvent) {
+        if (
+          !this.isCombatBusy() &&
+          !highIntensityNow &&
+          !hasActiveBossOrKraken &&
+          this.postWaveSafeTimer <= 0 &&
+          !this.activePetition &&
+          !this.activeMoralEvent
+        ) {
           this.islandEventTimer -= dt;
           if (this.islandEventTimer <= 0) {
             this.islandEventTimer = 75 + Math.random() * 25;

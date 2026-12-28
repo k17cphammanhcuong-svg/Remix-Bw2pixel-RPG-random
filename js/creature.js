@@ -7089,7 +7089,7 @@
       const pincerTransitActive = Boolean(
         isPincerWaveActive &&
           !enemyInAttackRange &&
-          (this.aiState === "COMBAT" || this.aiState === "COMMAND_MOVE" || combatLocked)
+          (this.aiState === "COMBAT" || this.aiState === "COMMAND_MOVE")
       );
       this._pincerTransitActive = pincerTransitActive;
       const pincerSpdMult = pincerTransitActive ? 1.25 : 1.0;
